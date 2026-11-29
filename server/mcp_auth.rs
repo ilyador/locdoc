@@ -16,7 +16,7 @@ const ACCESS_SECONDS: i64 = 3600;
 const REFRESH_SECONDS: i64 = 30 * 86400;
 const REQUEST_SECONDS: i64 = 600;
 const CODE_SECONDS: i64 = 120;
-const CLIENT_SECONDS: i64 = 3600;
+const CLIENT_ROW_SECONDS: i64 = 3600;
 const MAX_CODES: i64 = 256;
 const MAX_CONNECTIONS: i64 = 64;
 const MAX_REDIRECT_BYTES: usize = 4096;
@@ -47,6 +47,15 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
             hash TEXT PRIMARY KEY,connection TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
             expires INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS mcp_refresh_connection ON mcp_used_refresh(connection);",
+    )?;
+    // OAuth clients cache their registration across grants. Preserve opaque
+    // registrations with evidence of a past code exchange, including expired
+    // grants that cleanup has not removed yet. New registrations are signed.
+    db.execute(
+        "UPDATE mcp_clients SET expires=?1
+         WHERE expires<>?1 AND length(id)=70 AND instr(id,'.')=0
+         AND EXISTS(SELECT 1 FROM mcp_connections WHERE client=mcp_clients.id)",
+        [i64::MAX],
     )?;
     Ok(())
 }
@@ -243,15 +252,15 @@ fn signed_request(s: &Store, value: &str) -> Option<SignedRequest> {
     verify(s, "mcp_q_", value)
         .filter(|request: &SignedRequest| request.v == SIGNED_VERSION && request.exp > now())
 }
-/// A signed registration authorizes for CLIENT_SECONDS without storage. Rows
-/// persisted by consent, including legacy registrations, keep authorizing
-/// while cleanup would retain them: unexpired, or used by a live code or grant.
+/// A signed registration identifies the same client when it comes back for
+/// consent. The request, authorization code and grants have separate lifetimes.
+/// Stored registrations can also be used while retained, including opaque
+/// clients approved before Locdoc introduced signed IDs.
 fn registered(s: &Store, id: &str) -> OAuthResult<Option<(String, Vec<String>)>> {
     const READ_CLIENT: &str = "SELECT name,redirects FROM mcp_clients c WHERE id=?1 AND (
         expires>?2 OR EXISTS(SELECT 1 FROM mcp_codes k WHERE k.client=c.id AND k.expires>?2)
         OR EXISTS(SELECT 1 FROM mcp_connections g WHERE g.client=c.id AND g.expires>?2))";
-    if let Some(client) = signed_client(s, id).filter(|client| now() < client.iat + CLIENT_SECONDS)
-    {
+    if let Some(client) = signed_client(s, id) {
         return Ok(Some((client.name, client.redirect_uris)));
     }
     let row: Option<(String, String)> =
@@ -621,7 +630,7 @@ fn decide(s: &Store, request: Consent) -> OAuthResult<String> {
                     client.name,
                     serde_json::to_string(&client.redirect_uris).unwrap(),
                     client.iat,
-                    client.iat + CLIENT_SECONDS
+                    client.iat + CLIENT_ROW_SECONDS
                 ],
             )?;
         } else if !tx.query_row(
@@ -1529,7 +1538,7 @@ mod tests {
         }
     }
     #[test]
-    fn consent_persists_the_client_and_stored_clients_authorize_while_retained() {
+    fn consent_persists_the_client_and_accepts_reauthorization() {
         let (_dir, s) = fixture();
         let client = client(&s);
         let iat = signed_client(&s, &client).unwrap().iat;
@@ -1570,38 +1579,25 @@ mod tests {
                 "Test client".into(),
                 json!([CALLBACK]).to_string(),
                 iat,
-                iat + CLIENT_SECONDS,
+                iat + CLIENT_ROW_SECONDS,
                 1
             )
         );
         assert!(admitted(&s, &access).is_ok());
-        // An expired signed registration authorizes only through a kept row.
-        let stale = signed(&s, "Stale client", now() - CLIENT_SECONDS);
-        assert!(begin(&s, authorization(&s, &stale)).is_err());
-        {
-            let db = s.db.lock().unwrap();
-            db.execute(
-                "INSERT INTO mcp_clients(id,name,redirects,created,expires) VALUES(?,?,?,0,0)",
-                params![stale, "Stale client", json!([CALLBACK]).to_string()],
-            )
-            .unwrap();
-            db.execute(
-                "INSERT INTO mcp_connections(id,client,scope,access_hash,access_expires,
-                 refresh_hash,expires,created) VALUES('stale-grant',?,'locdoc:read',
-                 'stale-access',0,'stale-refresh',?,0)",
-                params![stale, now() + 60],
-            )
-            .unwrap();
-        }
-        assert!(begin(&s, authorization(&s, &stale)).is_ok());
-        s.db.lock()
-            .unwrap()
-            .execute("DELETE FROM mcp_connections WHERE id='stale-grant'", [])
-            .unwrap();
-        assert!(begin(&s, authorization(&s, &stale)).is_err());
     }
     #[test]
-    fn tampered_expired_and_foreign_handles_are_rejected() {
+    fn a_cached_signed_client_can_start_consent_after_the_registration_hour() {
+        let (_dir, s) = fixture();
+        let client = signed(&s, "Cached client", now() - 2 * CLIENT_ROW_SECONDS);
+        let mut different = authorization(&s, &client);
+        different.redirect_uri = format!("{CALLBACK}/different");
+        assert!(begin(&s, different).is_err());
+        assert!(begin(&s, authorization(&s, &client)).is_ok());
+        assert_eq!(rows(&s), 0, "Starting consent stores no client or grant");
+        assert!(admitted(&s, &issued(&s, &client)).is_ok());
+    }
+    #[test]
+    fn tampered_foreign_and_expired_pending_handles_are_rejected() {
         let (_dir, s) = fixture();
         let (_other_dir, other) = fixture();
         let attacker = "https://attacker.example.test/callback";
@@ -1616,10 +1612,6 @@ mod tests {
         for (id, uri) in [
             (forged("mcp_c_", &redirected, &client), attacker),
             (format!("{body}.{flipped}{}", &mac[1..]), CALLBACK),
-            (
-                signed(&s, "Expired client", now() - CLIENT_SECONDS),
-                CALLBACK,
-            ),
             (signed(&other, "Foreign client", now()), CALLBACK),
             (format!("{body}.{raw}"), CALLBACK),
             (pending(&s, &client), CALLBACK),
@@ -1665,7 +1657,7 @@ mod tests {
     #[test]
     fn legacy_client_rows_keep_working_until_cleanup_retires_them() {
         let (_dir, s) = fixture();
-        let legacy = legacy_client(&s, now() + CLIENT_SECONDS);
+        let legacy = legacy_client(&s, now() + CLIENT_ROW_SECONDS);
         let first = issued(&s, &legacy);
         let second = exchange_token(&s, refresh(&s, &legacy, &first)).unwrap();
         assert!(admitted(&s, &first).is_err());
@@ -1681,7 +1673,7 @@ mod tests {
         assert!(admitted(&s, &second).is_err());
         let retired = legacy_client(&s, now());
         assert!(begin(&s, authorization(&s, &retired)).is_err());
-        let removed = legacy_client(&s, now() + CLIENT_SECONDS);
+        let removed = legacy_client(&s, now() + CLIENT_ROW_SECONDS);
         let request = pending(&s, &removed);
         s.db.lock()
             .unwrap()
@@ -1699,6 +1691,34 @@ mod tests {
             (error.code, error.status),
             ("invalid_request", StatusCode::BAD_REQUEST)
         );
+    }
+    #[test]
+    fn previously_connected_legacy_client_can_reauthorize_after_migration() {
+        let (_dir, s) = fixture();
+        let expired = now() - 1;
+        let client = legacy_client(&s, expired);
+        let never_approved = legacy_client(&s, expired);
+        let old_grant = Issued::new(
+            opaque("mcp_g_"),
+            client.clone(),
+            "locdoc:read".into(),
+            expired,
+            expired - REFRESH_SECONDS,
+        );
+        {
+            let db = s.db.lock().unwrap();
+            old_grant.persist(&db).unwrap();
+            migrate(&db).unwrap();
+            cleanup(&db).unwrap();
+        }
+        let expired_credentials = old_grant.publish(&s);
+        assert!(admitted(&s, &expired_credentials).is_err());
+        assert!(exchange_token(&s, refresh(&s, &client, &expired_credentials)).is_err());
+        assert!(begin(&s, authorization(&s, &never_approved)).is_err());
+        let mut different = authorization(&s, &client);
+        different.redirect_uri = format!("{CALLBACK}/different");
+        assert!(begin(&s, different).is_err());
+        assert!(admitted(&s, &issued(&s, &client)).is_ok());
     }
     #[test]
     fn registration_bounds_signed_client_ids() {
