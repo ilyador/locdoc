@@ -1553,6 +1553,74 @@ test("MCP consent identifies the callback origin and never approves access autom
   }
 });
 
+test("MCP owner sign-in keeps the pending request and waits for explicit consent", async () => {
+  const { McpAuthorization } = await import("../src/mcp-authorization");
+  const original = globalThis.fetch;
+  const handle = "mcp_q_e30.Zm9v";
+  const incoming: (string | null)[] = [];
+  const logins: string[] = [];
+  const decisions: unknown[] = [];
+  let owner = false;
+  let rejectKey!: () => void;
+  const denied = () =>
+    new Response(JSON.stringify({ error: "This action needs owner or editor access." }), {
+      status: 403,
+    });
+  globalThis.fetch = async (url, init = {}) => {
+    const endpoint = new URL(String(url), "http://localhost");
+    if (endpoint.pathname === "/api/login") {
+      const { key } = JSON.parse(String(init.body));
+      logins.push(key);
+      if (key !== "fixture-owner-key")
+        return new Promise((resolve) => {
+          rejectKey = () => resolve(denied());
+        });
+      owner = true;
+      return response({ ok: true });
+    }
+    if (init.method === "POST") {
+      decisions.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ error: "Connection failed" }), {
+        status: 503,
+      });
+    }
+    incoming.push(endpoint.searchParams.get("request"));
+    if (!owner) return denied();
+    return response({
+      clientName: "ChatGPT",
+      redirectUri: "https://chatgpt.example.test/oauth/callback",
+      scopes: ["locdoc:read"],
+    });
+  };
+  const page = render(<McpAuthorization request={handle} />);
+  try {
+    const field = (await page.findByLabelText("Owner API key")) as HTMLInputElement;
+    const signIn = page.getByRole("button", { name: "Sign in to Locdoc" });
+    assert.equal(field.type, "password");
+    assert.ok(!page.queryByRole("button", { name: "Allow access" }));
+    fireEvent.change(field, { target: { value: "wrong-key" } });
+    fireEvent.click(signIn);
+    fireEvent.submit(field.form!);
+    assert.deepEqual(logins, ["wrong-key"]);
+    assert.ok(field.readOnly);
+    await act(async () => rejectKey());
+    assert.match((await page.findByRole("alert")).textContent, /owner key didn’t match/);
+    assert.equal(field.value, "wrong-key");
+    fireEvent.change(field, { target: { value: "fixture-owner-key" } });
+    fireEvent.click(signIn);
+    const allow = await page.findByRole("button", { name: "Allow access" });
+    assert.deepEqual(incoming, [handle, handle]);
+    assert.ok(!page.queryByLabelText("Owner API key"));
+    assert.deepEqual(decisions, []);
+    fireEvent.click(allow);
+    await page.findByRole("alert");
+    assert.deepEqual(decisions, [{ request: handle, allow: true }]);
+  } finally {
+    page.unmount();
+    globalThis.fetch = original;
+  }
+});
+
 test("MCP consent shows an OAuth error's description, or its code without one", async () => {
   const { McpAuthorization } = await import("../src/mcp-authorization");
   const original = globalThis.fetch;

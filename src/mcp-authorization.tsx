@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, send } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, send } from "./api";
 import { useRemote } from "./use-remote";
 
 const permissions: Record<string, string> = {
@@ -24,11 +24,16 @@ export function authorizationRedirect(value: string) {
 }
 
 export function McpAuthorization({ request }: { request: string }) {
+  const [loginRevision, setLoginRevision] = useState(0);
   const preview = useRemote<{
     clientName: string;
     scopes: string[];
     redirectUri: string;
-  }>(`/api/mcp/authorize?request=${encodeURIComponent(request)}`);
+  }>(`/api/mcp/authorize?request=${encodeURIComponent(request)}`, loginRevision);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (loginRevision && preview.data) title.current?.focus();
+  }, [loginRevision, preview.data]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const respond = async (allow: boolean) => {
@@ -53,7 +58,9 @@ export function McpAuthorization({ request }: { request: string }) {
           <img src="/icons/icon-192-v5.png" width="42" height="42" alt="" />
           <span>locdoc.</span>
         </a>
-        <h1 id="connection-title">Connect to your workspace</h1>
+        <h1 id="connection-title" ref={title} tabIndex={-1}>
+          Connect to your workspace
+        </h1>
         {preview.loading && <p role="status">Checking the connection…</p>}
         {preview.data && (
           <>
@@ -98,18 +105,85 @@ export function McpAuthorization({ request }: { request: string }) {
             </div>
           </>
         )}
-        {(error || preview.error) && (
+        {preview.status === 403 && (
+          <McpOwnerSignIn onSuccess={() => setLoginRevision((revision) => revision + 1)} />
+        )}
+        {(error || (preview.error && preview.status !== 403)) && (
           <p className="error" role="alert">
             {error || preview.error}
           </p>
         )}
-        {preview.error && (
+        {preview.status === 400 && (
           <p className="field-help">
-            Open Locdoc as its owner to approve this connection.
+            Start a new connection from the app.
           </p>
         )}
       </section>
     </main>
+  );
+}
+
+function McpOwnerSignIn({ onSuccess }: { onSuccess: () => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const signIn = async () => {
+    if (busy || !key.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/login", send("POST", { key }));
+      onSuccess();
+    } catch (error) {
+      setError(
+        error instanceof ApiError && error.status === 403
+          ? "That owner key didn’t match."
+          : (error as Error).message,
+      );
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="connection-sign-in"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void signIn();
+      }}
+    >
+      <p>Sign in to Locdoc to review this connection.</p>
+      <label className="field-label" htmlFor="connection-owner-key">
+        Owner API key
+      </label>
+      <input
+        id="connection-owner-key"
+        className="text-input"
+        type="password"
+        autoComplete="off"
+        aria-describedby="connection-key-help"
+        value={key}
+        onChange={(event) => setKey(event.currentTarget.value)}
+        readOnly={busy}
+        required
+      />
+      <div id="connection-key-help" className="field-help">
+        Find it in <code>.locdoc/owner.key</code> on the computer running Locdoc.
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="connection-actions">
+        <button
+          type="submit"
+          className="button primary"
+          aria-disabled={busy || !key.trim()}
+        >
+          {busy ? "Signing in…" : "Sign in to Locdoc"}
+        </button>
+      </div>
+    </form>
   );
 }
 

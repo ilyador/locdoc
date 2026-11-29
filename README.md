@@ -269,7 +269,7 @@ Locdoc includes a Streamable HTTP MCP server in the same Rust process. No extra 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins) and choose **Add custom MCP server**.
 2. Enter your Locdoc URL followed by `/mcp`, for example `https://notes.example.com/mcp`.
 3. Choose OAuth authentication and create the plugin. Locdoc supplies OAuth discovery and dynamic client registration.
-4. In the Locdoc authorization page, check the application's return address and approve the requested read, edit and sharing permissions as the workspace owner. If that browser is locked, open the workspace as its owner first, then restart the connection.
+4. On the Locdoc authorization page, sign in with your owner API key if prompted. Check the application's return address and approve the requested read, edit and sharing permissions.
 5. Select the resulting plugin in a ChatGPT conversation.
 
 Registration and the authorization page store nothing until the owner decides. Client IDs and pending requests are signed with a key derived from the owner key, so unauthenticated requests cannot fill or evict pending connections. Apps such as ChatGPT can reuse their registered client ID and exact callback to request owner approval again after a grant expires. Previously connected apps with an older opaque client ID can also reconnect while Locdoc still has their registration. An authorization page expires after 10 minutes and accepts one decision. Replacing `owner.key` invalidates unapproved registrations and open authorization pages. Existing connections continue until revoked or expired.

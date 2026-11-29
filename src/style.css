@@ -1613,6 +1613,12 @@ button:hover {
   gap: 10px;
   margin-top: 28px;
 }
+.connection-sign-in .text-input {
+  font-size: max(1rem, var(--ui-body-size));
+}
+.connection-sign-in .button {
+  min-block-size: 44px;
+}
 .mcp-connections {
   margin-top: 24px;
   padding-top: 18px;
