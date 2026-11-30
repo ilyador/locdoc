@@ -4067,9 +4067,8 @@ button:hover {
     align-self: center;
     margin-block: -6px;
   }
-  /* The title keeps the first line; time, sharing and folder move under it,
-     and More stays centered at the end, in line with the folder rows'. */
-  .file-tree .tree-item.file:not(.editing) {
+  /* By date puts time and the folder path below the title on touch. */
+  .date-list .tree-item.file:not(.editing) {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -4080,38 +4079,32 @@ button:hover {
     height: auto;
     padding-block: 8px;
   }
-  .file-tree .tree-item.file:not(.editing) > .doc-name {
+  .date-list .tree-item.file:not(.editing) > .doc-name {
     display: contents;
   }
-  .file-tree .tree-item.file:not(.editing) > svg {
+  .date-list .tree-item.file:not(.editing) > svg {
     grid-area: icon;
     align-self: start;
     margin: 3px 8px 0 0;
   }
-  .folder-tree .tree-item.file:not(.editing) > svg {
-    margin-right: 6px;
-  }
-  .file-tree .tree-item.file .doc-label {
+  .date-list .tree-item.file .doc-label {
     grid-area: title;
   }
-  .file-tree .tree-item.file > .doc-meta {
+  .date-list .tree-item.file > .doc-meta {
     grid-area: meta;
     margin: 0;
     padding: 0;
   }
-  .file-tree .tree-item.file small {
+  .date-list .tree-item.file small {
     grid-area: path;
   }
-  .file-tree .tree-item.file:has(.doc-time) small::before {
+  .date-list .tree-item.file:has(.doc-time) small::before {
     content: "·";
     margin-inline: 5px;
   }
-  .file-tree .tree-item.file > .tree-actions {
-    grid-area: actions;
-    margin: 0 0 0 4px;
-  }
   .date-list .tree-item.file > .tree-actions {
-    margin-right: -4px;
+    grid-area: actions;
+    margin: 0 -4px 0 4px;
   }
 }
 /* A workspace lists a thousand rows, and laying out all of them held up the
@@ -4131,7 +4124,7 @@ button:hover {
   --file-row: max(38px, calc(16px + var(--title-line)));
 }
 @media (pointer: coarse), (max-width: 760px) {
-  .file-tree .tree-chunk {
+  .date-list .tree-chunk {
     --file-row: calc(16px + var(--title-line) + var(--ui-timestamp-size) * 1.5);
   }
 }

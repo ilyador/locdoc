@@ -741,7 +741,7 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
       .replace(/ \)/g, ")")
       .trim();
   // The lines a row shows: its name, the folder under it in By date, and the
-  // time under it on phones, each in its own size at the body's line height.
+  // time under it in By date on phones, each at the body's line height.
   const line = value(rule("body"), "line-height");
   assert.equal(line, "1.5");
   const name = value(rule(".tree-item"), "font-size");
@@ -749,8 +749,7 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
   assert.equal(value(small, "line-height"), line);
   const caption = value(small, "font-size");
   const time = value(rule(".doc-time"), "font-size");
-  // Rows by date are padded, folder rows have a set height, and phone rows
-  // are padded around their two lines.
+  // Rows by date are padded, and rows in Folders have a set height.
   const dated = rule(".date-list .tree-item.file");
   assert.equal(value(dated, "padding"), "8px 12px");
   const least = value(dated, "min-height");
@@ -762,7 +761,7 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
   );
   assert.equal(
     value(
-      rule("  .file-tree .tree-item.file:not(.editing)", phone),
+      rule("  .date-list .tree-item.file:not(.editing)", phone),
       "padding-block",
     ),
     "8px",
@@ -782,11 +781,11 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
   );
   const phones = css.slice(
     css.indexOf(
-      "@media (pointer: coarse), (max-width: 760px) {\n  .file-tree .tree-chunk",
+      "@media (pointer: coarse), (max-width: 760px) {\n  .date-list .tree-chunk",
     ),
   );
   assert.equal(
-    value(rule("  .file-tree .tree-chunk", phones), "--file-row"),
+    value(rule("  .date-list .tree-chunk", phones), "--file-row"),
     `calc(16px + var(--title-line) + ${time} * ${line})`,
   );
   // Only engines with content-visibility skip chunks, and never one holding

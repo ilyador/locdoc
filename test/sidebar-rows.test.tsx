@@ -142,28 +142,39 @@ function rowStyles(view: "date" | "folders", path: string) {
   };
 }
 
-test("on touch and narrow layouts a file title keeps the first line to itself, with every action at hand", () => {
+test("on touch and narrow layouts By date puts time and the folder path below the title", () => {
   style.textContent = touch;
-  for (const view of ["date", "folders"] as const) {
-    const file = rowStyles(view, "Notes/Renamed outline for the trip.md");
-    assert.equal(file.row.display, "grid", view);
-    assert.equal(
-      file.row.gridTemplateAreas.replace(/\s+/g, " "),
-      '"icon title title actions" "icon meta path actions"',
-      `${view}: the title spans the line beside the icon and More`,
-    );
-    assert.equal(file.name.display, "contents", view);
-    assert.equal(file.label.gridArea, "title", view);
-    assert.equal(file.meta.gridArea, "meta", `${view}: time moves under it`);
-    if (view === "date")
-      assert.equal(file.path!.gridArea, "path", "the folder follows the time");
-    assert.ok(file.more, `${view}: the row keeps its More button`);
-    assert.equal(file.actions.gridArea, "actions", view);
-    assert.equal(file.actions.opacity, "1", `${view}: More stays visible`);
-    assert.equal(file.actions.pointerEvents, "auto", view);
-    cleanup();
-  }
-  // Folder rows have no time to move and keep their single line.
+  const file = rowStyles("date", "Notes/Renamed outline for the trip.md");
+  assert.equal(file.row.display, "grid");
+  assert.equal(
+    file.row.gridTemplateAreas.replace(/\s+/g, " "),
+    '"icon title title actions" "icon meta path actions"',
+  );
+  assert.equal(file.name.display, "contents");
+  assert.equal(file.label.gridArea, "title");
+  assert.equal(file.meta.gridArea, "meta");
+  assert.equal(file.path!.gridArea, "path");
+  assert.ok(file.more);
+  assert.equal(file.actions.gridArea, "actions");
+  assert.equal(file.actions.opacity, "1");
+  assert.equal(file.actions.pointerEvents, "auto");
+});
+
+test("on touch and narrow layouts Folders keeps the title, time and More on one row", () => {
+  style.textContent = touch;
+  const file = rowStyles("folders", "Notes/Renamed outline for the trip.md");
+  assert.equal(file.row.display, "flex");
+  assert.equal(file.row.alignItems, "center");
+  assert.equal(file.row.height, "38px");
+  assert.equal(file.name.flexGrow, "1");
+  assert.equal(file.name.minWidth, "0px");
+  assert.equal(file.meta.flexShrink, "0");
+  assert.ok(file.more);
+  assert.equal(file.actions.position, "static");
+  assert.equal(file.actions.opacity, "1");
+  assert.equal(file.actions.pointerEvents, "auto");
+  cleanup();
+
   const folder = rowStyles("folders", "Notes");
   assert.equal(folder.row.display, "flex");
   assert.equal(folder.actions.opacity, "1");
