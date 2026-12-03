@@ -86,7 +86,7 @@ struct EditorAppearance: View {
             }
         }
         .font(LD.font(14)).foregroundStyle(LD.text).tint(LD.accent).buttonStyle(.plain)
-        .background(LD.color(0xeff4f8, 0x2b333b))
+        .background(LD.sidebar)
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .overlay(
             UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16).strokeBorder(LD.line, lineWidth: 1))
