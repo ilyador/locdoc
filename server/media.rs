@@ -314,12 +314,14 @@ fn media_kind(path: &Path, metadata: &fs::Metadata) -> Result<(usize, &'static s
 }
 /// Only files this caller can already load. The version changes for an
 /// in-place desktop edit as well as a replacement; no file bytes are copied.
-pub(super) fn offline_media(s: &Store, d: &Document, content: &str, owner: bool) -> Value {
+pub(super) fn offline_media(s: &Store, d: &Document, content: &str, owner: bool) -> (Value, bool) {
     if !documents::has_media(&d.path) {
-        return json!([]);
+        return (json!([]), false);
     }
+    let references = previewed(content);
+    let has_references = !references.is_empty();
     let mut files = Vec::new();
-    for reference in previewed(content) {
+    for reference in references {
         let Ok((path, metadata)) = owner_file(s, d, &reference) else {
             continue;
         };
@@ -333,7 +335,7 @@ pub(super) fn offline_media(s: &Store, d: &Document, content: &str, owner: bool)
         }));
     }
     files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-    json!(files)
+    (json!(files), has_references)
 }
 pub(super) use markdown::local_reference;
 

@@ -1216,7 +1216,10 @@ pub(super) async fn list(
         let room = s.room(&d)?;
         let value = {
             let mut r = room.lock().unwrap();
-            list_payload(s, &d, &mut r, owner || editor, guest.as_deref())?
+            let pending = h
+                .get("x-locdoc-pending-comment")
+                .and_then(|v| v.to_str().ok());
+            listing(s, &d, &mut r, owner || editor, guest.as_deref(), pending)?
         };
         let access = if owner {
             "owner"
@@ -1241,10 +1244,42 @@ pub(super) fn list_payload(
     may_edit: bool,
     guest: Option<&str>,
 ) -> Result<Value> {
+    listing(s, d, room, may_edit, guest, None)
+}
+
+fn listing(
+    s: &Store,
+    d: &Document,
+    room: &mut Room,
+    may_edit: bool,
+    guest: Option<&str>,
+    pending: Option<&str>,
+) -> Result<Value> {
     let (_, _, rows) = load(s, d, room)?;
     let rows = rows
         .into_iter()
-        .map(|row| browser_auth::comment_value(row, may_edit, guest))
+        .map(|row| {
+            // Only the head of a document's outbox can have an uncertain result.
+            // Echo that caller-supplied ID only when this exact mutation is visible.
+            let confirmed = pending.zip(guest).filter(|&(request, actor)| {
+                let matches = |value: &Value| {
+                    value
+                        .as_str()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(request))
+                };
+                (row["guest"] == actor && matches(&row["requestId"]))
+                    || row["replyRequests"].as_array().is_some_and(|requests| {
+                        requests
+                            .iter()
+                            .any(|r| r["guest"] == actor && matches(&r["id"]))
+                    })
+            });
+            let mut value = browser_auth::comment_value(row, may_edit, guest);
+            if let Some((request, _)) = confirmed {
+                value["confirmedRequest"] = json!(request);
+            }
+            value
+        })
         .collect::<Vec<_>>();
     Ok(json!({"comments": rows}))
 }

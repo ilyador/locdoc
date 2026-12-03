@@ -170,8 +170,15 @@ test("Back and Forward reopen the documents chosen in the sidebar", async () => 
   // Choosing a document after going back replaces what was ahead.
   fireEvent.click(row("Notes"));
   fireEvent.click(row("Notes/Plan.md"));
-  await waitFor(() => assert.equal(workspace.id, "notes-plan-md"));
-  assert.equal(location.pathname, "/d/notes-plan-md");
+  // Selection changes before the asynchronous open commits its address.
+  // Check the complete navigation together, as on the first open above.
+  await waitFor(() =>
+    assert.deepEqual(shown(), {
+      id: "notes-plan-md",
+      address: "/d/notes-plan-md",
+      title: "Plan · locdoc",
+    }),
+  );
   assert.equal(history.length, start + 2);
   await traverse(() => history.back());
   await waitFor(() => assert.equal(workspace.id, "script-fountain"));

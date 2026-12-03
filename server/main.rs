@@ -1085,7 +1085,10 @@ fn document_payload_mode(
     if edit && documents::has_media(&d.path) {
         payload["attachmentDepth"] = json!(media::attachment_depth(&d.path));
     }
-    payload["offlineMedia"] = media::offline_media(s, d, &content, owner);
+    let (media, has_references) = media::offline_media(s, d, &content, owner);
+    payload["offlineMedia"] = media;
+    // A resolution or a newly available image can change without a file edit.
+    payload["offlineMutable"] = json!(has_references || content.contains("[[comment("));
     if !metadata_only {
         let state = room
             .awareness

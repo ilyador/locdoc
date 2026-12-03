@@ -70,6 +70,17 @@ pub(super) fn directory_identity(s: &Store, path: &str) -> Result<String> {
     ))
 }
 
+pub(super) fn selected_identity(s: &Store, path: &str, expected: Option<&str>) -> Result<String> {
+    let current = directory_identity(s, path)?;
+    if expected.is_some_and(|id| id != current) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "This folder changed. Choose it again.".into(),
+        ));
+    }
+    Ok(current)
+}
+
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Grant> {
     Ok(Grant {
         path: row.get(0)?,
@@ -207,6 +218,7 @@ pub(super) async fn read(
         .map(|value| value.value(&s))
         .unwrap_or_else(|| json!({"permission":"private","shareUrl":null}));
     let access = mcp_access::folder_access(&s, &path)?;
+    value["identity"] = json!(identity);
     value["mcpAllowed"] = json!(access.mcp_allowed);
     value["mcpDirect"] = json!(access.mcp_direct);
     value["mcpInherited"] = json!(access.mcp_inherited);
@@ -215,6 +227,7 @@ pub(super) async fn read(
 #[derive(Deserialize)]
 pub(super) struct Change {
     path: String,
+    identity: Option<String>,
     permission: String,
     #[serde(default)]
     rotate: bool,
@@ -231,7 +244,8 @@ pub(super) fn share_folder(s: &Store, b: Change) -> Result<Value> {
         return Err(bad("Choose private, view, or edit."));
     }
     let path = documents::relative_path(&b.path, false)?;
-    let identity = directory_identity(s, &path)?;
+    let _files = s.document_files.lock().unwrap();
+    let identity = selected_identity(s, &path, b.identity.as_deref())?;
     let previous =
         s.db.lock()
             .unwrap()

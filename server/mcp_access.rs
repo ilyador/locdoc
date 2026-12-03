@@ -158,9 +158,9 @@ pub(super) fn unmatched_folders(s: &Store) -> Result<Vec<String>> {
         .collect())
 }
 
-fn set_folder(s: &Store, input: &str, allowed: bool) -> Result<Access> {
+fn set_folder(s: &Store, input: &str, allowed: bool, expected: Option<&str>) -> Result<Access> {
     let path = documents::relative_path(input, false)?;
-    let identity = folders::directory_identity(s, &path)?;
+    let identity = folders::selected_identity(s, &path, expected)?;
     let db = s.db.lock().unwrap();
     if allowed {
         db.execute(
@@ -188,6 +188,7 @@ pub(super) struct FolderQuery {
 #[derive(Deserialize)]
 pub(super) struct FolderChange {
     path: String,
+    identity: Option<String>,
     allowed: bool,
 }
 
@@ -230,7 +231,12 @@ pub(super) async fn change_folder(
 ) -> Result<Json<Access>> {
     job(s, move |s| {
         let _files = s.document_files.lock().unwrap();
-        Ok(Json(set_folder(s, &change.path, change.allowed)?))
+        Ok(Json(set_folder(
+            s,
+            &change.path,
+            change.allowed,
+            change.identity.as_deref(),
+        )?))
     })
     .await
 }
@@ -272,7 +278,7 @@ mod tests {
         let (_dir, s) = store();
         let doc = s.create_document("Drafts/Nested/note.md").unwrap();
         let other = s.create_document("Drafts elsewhere/note.md").unwrap();
-        let access = set_folder(&s, "./Drafts//", true).unwrap();
+        let access = set_folder(&s, "./Drafts//", true, None).unwrap();
         assert!(access.mcp_direct && access.mcp_allowed && !access.mcp_inherited);
         let access = document_access(&s, &doc).unwrap();
         assert!(!access.mcp_direct && access.mcp_inherited && access.mcp_allowed);
@@ -282,16 +288,45 @@ mod tests {
         let nested = folder_access(&s, "Drafts/Nested").unwrap();
         assert!(nested.mcp_allowed && nested.mcp_inherited && !nested.mcp_direct);
         set_document(&s, &doc.id, true).unwrap();
-        set_folder(&s, "Drafts", false).unwrap();
+        set_folder(&s, "Drafts", false, None).unwrap();
         let access = document_access(&s, &doc).unwrap();
         assert!(access.mcp_direct && !access.mcp_inherited);
+    }
+
+    #[test]
+    fn an_open_folder_dialog_cannot_change_a_replacement() {
+        let (_dir, s) = store();
+        s.create_folder("Drafts").unwrap();
+        let selected = folders::directory_identity(&s, "Drafts").unwrap();
+        let share = |permission: &str| {
+            folders::share_folder(
+                &s,
+                serde_json::from_value(
+                    json!({"path":"Drafts", "identity":selected, "permission":permission}),
+                )
+                .unwrap(),
+            )
+        };
+        share("view").unwrap();
+        set_folder(&s, "Drafts", true, Some(&selected)).unwrap();
+        fs::rename(s.root.join("Drafts"), s.root.join("Old")).unwrap();
+        fs::create_dir(s.root.join("Drafts")).unwrap();
+        assert_eq!(share("edit").unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(
+            set_folder(&s, "Drafts", true, Some(&selected))
+                .err()
+                .unwrap()
+                .0,
+            StatusCode::CONFLICT
+        );
+        assert!(!folder_access(&s, "Drafts").unwrap().mcp_allowed);
     }
 
     #[test]
     fn a_replaced_directory_does_not_revive_its_grant() {
         let (_dir, s) = store();
         s.create_folder("Drafts").unwrap();
-        set_folder(&s, "Drafts", true).unwrap();
+        set_folder(&s, "Drafts", true, None).unwrap();
         fs::rename(s.root.join("Drafts"), s.root.join("Archived")).unwrap();
         fs::create_dir(s.root.join("Drafts")).unwrap();
         assert!(!folder_access(&s, "Drafts").unwrap().mcp_allowed);
@@ -345,11 +380,11 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         for path in ["", ".", "../outside", ".hidden", "/tmp", "a\\b"] {
-            assert!(set_folder(&s, path, true).is_err());
+            assert!(set_folder(&s, path, true, None).is_err());
             assert!(require_folder(&s, path).is_err());
         }
         std::os::unix::fs::symlink(&s.data, s.root.join("alias")).unwrap();
-        assert!(set_folder(&s, "alias", true).is_err());
+        assert!(set_folder(&s, "alias", true, None).is_err());
         assert!(folder_access(&s, "alias").is_err());
     }
 }
