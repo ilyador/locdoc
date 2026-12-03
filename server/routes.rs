@@ -257,9 +257,29 @@ async fn whole_heads(mut req: axum::extract::Request, next: axum::middleware::Ne
     }
     next.run(req).await
 }
+// Only share links belong to the iOS app. Keep the social preview image a
+// regular HTTPS resource, and leave the workspace and owner URLs untouched.
+async fn apple_app_site_association() -> Json<Value> {
+    Json(json!({
+        "applinks": {
+            "details": [{
+                "appIDs": ["H4K2MSF2SG.com.simplicitybinary.locdoc"],
+                "components": [
+                    {"/": "/s/*/preview.png", "exclude": true},
+                    {"/": "/s/*"}
+                ]
+            }]
+        }
+    }))
+}
+
 pub(super) fn router(s: App) -> Router {
     Router::new()
         .route_service("/mcp", mcp::service(s.clone()))
+        .route(
+            "/.well-known/apple-app-site-association",
+            get(apple_app_site_association),
+        )
         .route(
             "/.well-known/oauth-protected-resource/mcp",
             get(mcp_auth::resource_metadata),

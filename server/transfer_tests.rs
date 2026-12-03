@@ -77,6 +77,28 @@ fn paths(body: &[u8]) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn apple_universal_links_are_public_json_and_only_claim_share_links() {
+    let (_directory, s) = store();
+    let base = serve(&s).await;
+    let (status, headers, body) = get(&base, "/.well-known/apple-app-site-association", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        header(&headers, header::CONTENT_TYPE),
+        Some("application/json")
+    );
+    assert!(!headers.contains_key(header::LOCATION));
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    let association: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        association,
+        json!({"applinks":{"details":[{
+            "appIDs":["H4K2MSF2SG.com.simplicitybinary.locdoc"],
+            "components":[{"/":"/s/*/preview.png","exclude":true},{"/":"/s/*"}]
+        }]}})
+    );
+}
+
+#[tokio::test]
 async fn an_unchanged_listing_is_answered_without_its_body_in_each_callers_own_view() {
     let (_directory, s) = store();
     s.create_document("Shared/page.md").unwrap();
