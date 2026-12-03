@@ -11,7 +11,6 @@ struct EditorStyle: Equatable {
     var fonts: [FontLibrary.Face] = []
     var lineHeight = 1.85
     var spacing = 0.15
-    var width = 0.0
     var scroll = true
     var playing = false
     var plain: Bool { format == "txt" || format == "ink" }

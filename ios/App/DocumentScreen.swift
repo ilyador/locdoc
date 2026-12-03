@@ -52,6 +52,7 @@ struct DocumentScreen: View {
     @State private var command: String?
     @State private var discard: SyncSession.Draft?
     @State private var problem: String?
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.keyboardVisible) private var keyboardVisible
     @Environment(\.scenePhase) private var phase
 
@@ -102,6 +103,7 @@ struct DocumentScreen: View {
                 ).id((path as NSString).pathExtension)
             }
         }
+        .animation(PresentationMotion.animation(open: appearanceOpen, reduced: reducedMotion), value: appearanceOpen)
         .background { DrawerEdge() }
         .modal(panel) { current in
             let close = { if panel == current { panel = nil } }

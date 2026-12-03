@@ -296,8 +296,7 @@ private struct HistoryPreview: View {
             format: format, size: prefs.object(forKey: key + "size") as? Int ?? 12,
             face: face, fonts: EditorFonts.faces(face, api: api),
             lineHeight: prefs.object(forKey: key + "lineHeight") as? Double ?? 1.85,
-            spacing: prefs.object(forKey: key + "spacing") as? Double ?? 0.15,
-            width: prefs.double(forKey: key + "width"), scroll: true)
+            spacing: prefs.object(forKey: key + "spacing") as? Double ?? 0.15)
     }
 }
 

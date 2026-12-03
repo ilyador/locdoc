@@ -36,7 +36,6 @@ struct NativeEditor: View {
     @AppStorage private var face: String
     @AppStorage private var height: Double
     @AppStorage private var spacing: Double
-    @AppStorage private var width: Double
     @AppStorage private var scroll: Bool
 
     init(
@@ -66,7 +65,6 @@ struct NativeEditor: View {
         _face = AppStorage(wrappedValue: script ? "Courier Prime" : "JetBrains Mono", key + "face")
         _height = AppStorage(wrappedValue: 1.85, key + "lineHeight")
         _spacing = AppStorage(wrappedValue: 0.15, key + "spacing")
-        _width = AppStorage(wrappedValue: 0, key + "width")
         _scroll = AppStorage(wrappedValue: true, key + "scroll")
     }
 
@@ -85,7 +83,6 @@ struct NativeEditor: View {
                         session: session, controls: controls, api: api, directory: directory,
                         style: EditorStyle(
                             format: format, size: size, face: face, fonts: fonts, lineHeight: height, spacing: spacing,
-                            width: width,
                             scroll: scroll, playing: playing), path: path, entries: entries
                     )
                     .overlay(alignment: .top) {
@@ -146,9 +143,11 @@ struct NativeEditor: View {
                 if appearanceOpen {
                     EditorAppearance(
                         face: $face, size: $size, height: $height, spacing: $spacing,
-                        width: $width, scroll: $scroll, script: format == "fountain", api: api
+                        scroll: $scroll, script: format == "fountain", api: api
                     ) { appearanceOpen = false }
                     .frame(height: min(380, max(100, (area.size.height - 49) * 0.48)))
+                    .transition(.move(edge: .bottom))
+                    .zIndex(1)
                 }
             }
         }

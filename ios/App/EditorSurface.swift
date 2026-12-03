@@ -593,8 +593,7 @@ struct EditorSurface: UIViewRepresentable {
             guard let view, !blocked, view.markedTextRange == nil, view.bounds.width > 0, view.bounds.height > 0 else {
                 return
             }
-            let limit = style.width == 0 ? 890 : style.width
-            let margin = (style.playing ? 20 : 22) + max(0, (view.bounds.width - limit) / 2)
+            let margin: CGFloat = style.playing ? 20 : 22
             let inset = UIEdgeInsets(
                 top: 20, left: margin, bottom: style.scroll ? max(24, view.bounds.height / 2) : 24, right: margin)
             if view.textContainerInset != inset {

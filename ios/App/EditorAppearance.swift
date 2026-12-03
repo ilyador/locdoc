@@ -5,7 +5,6 @@ struct EditorAppearance: View {
     @Binding var size: Int
     @Binding var height: Double
     @Binding var spacing: Double
-    @Binding var width: Double
     @Binding var scroll: Bool
     let script: Bool
     let api: API
@@ -52,6 +51,7 @@ struct EditorAppearance: View {
                                 Glyph("CaretDown", 16)
                             }
                             .padding(.leading, 12).padding(.trailing, 14).frame(height: 44)
+                            .background(LD.surface, in: RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
                         }
                         slider(
@@ -61,15 +61,10 @@ struct EditorAppearance: View {
                     } else if tab == "Layout" {
                         slider("Line height", String(format: "%.2f×", height), $height, 1.2...2.4, 0.05)
                         slider("Paragraph spacing", "\(Int((spacing * 100).rounded()))%", $spacing, 0...1, 0.05)
-                        slider(
-                            "Page width", width == 0 ? "Auto" : "\(Int(width)) px",
-                            Binding(get: { width == 0 ? 890 : width }, set: { width = $0 }), 480...1400, 10)
-                        Text("Maximum page width. Fits smaller screens automatically.").foregroundStyle(LD.muted)
                         Button("Reset size & spacing") {
                             size = 12
                             height = 1.85
                             spacing = 0.15
-                            width = 0
                         }
                         .foregroundStyle(LD.accent)
                         Toggle("Scroll past end", isOn: $scroll)
@@ -91,7 +86,7 @@ struct EditorAppearance: View {
             }
         }
         .font(LD.font(14)).foregroundStyle(LD.text).tint(LD.accent).buttonStyle(.plain)
-        .background(LD.surface)
+        .background(LD.color(0xeff4f8, 0x2b333b))
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .overlay(
             UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16).strokeBorder(LD.line, lineWidth: 1))
@@ -148,6 +143,7 @@ struct EditorAppearance: View {
                     }.accessibilityLabel("Clear search")
                 }
             }.padding(.horizontal, 10).frame(height: 44)
+                .background(LD.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
             if let failure { Text(failure).foregroundStyle(LD.warning) }
             if !search.isEmpty {
