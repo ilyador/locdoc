@@ -14,6 +14,15 @@ mod ffi;
 mod records;
 use ffi::{Bytes, input};
 
+const MAX_BYTES: usize = 5_000_000;
+
+#[derive(Clone, Copy)]
+enum Refusal {
+    Size,
+    HistorySize,
+    Conversation,
+}
+
 struct Replica {
     doc: Doc,
     text: TextRef,
@@ -22,6 +31,7 @@ struct Replica {
     source: Rope,
     history: Option<yrs::undo::UndoManager<()>>,
     valid: bool,
+    refusal: Option<Refusal>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -70,43 +80,59 @@ impl Replica {
             source: Rope::new(),
             history: None,
             valid: true,
+            refusal: None,
         }
     }
 
-    fn boundary(&self, offset: u32) -> Option<usize> {
+    fn boundary(source: &Rope, offset: u32) -> Option<usize> {
         let unit = offset as usize;
-        let index = self.source.try_utf16_cu_to_char(unit).ok()?;
-        (self.source.char_to_utf16_cu(index) == unit).then_some(index)
+        let index = source.try_utf16_cu_to_char(unit).ok()?;
+        (source.char_to_utf16_cu(index) == unit).then_some(index)
     }
 
-    fn splice(&mut self, start: u32, length: u32, value: &str) -> Option<()> {
+    fn splice(source: &mut Rope, start: u32, length: u32, value: &str) -> Option<()> {
         if value.contains('\r') {
             return None;
         }
-        let range = self.boundary(start)?..self.boundary(start.checked_add(length)?)?;
-        self.source.remove(range.clone());
-        self.source.insert(range.start, value);
+        let range =
+            Self::boundary(source, start)?..Self::boundary(source, start.checked_add(length)?)?;
+        source.remove(range.clone());
+        source.insert(range.start, value);
         Some(())
     }
 
     fn edit(&mut self, start: u32, length: u32, value: &str) -> Option<Vec<u8>> {
         self.valid.then_some(())?;
-        self.splice(start, length, value)?;
+        self.refusal = None;
+        let before = self.source.clone();
+        Self::splice(&mut self.source, start, length, value)?;
+        self.check_size(before)?;
         Some(self.commit([(start, length, value)]))
     }
 
     fn edit_many(&mut self, edits: &[(u32, u32, String)]) -> Option<Vec<u8>> {
         (self.valid && !edits.is_empty()).then_some(())?;
+        self.refusal = None;
         // Rope clones share untouched chunks. Validate the entire sequence
         // against its intermediate text before assigning any CRDT clocks.
         let before = self.source.clone();
         for (start, length, value) in edits {
-            if self.splice(*start, *length, value).is_none() {
+            if Self::splice(&mut self.source, *start, *length, value).is_none() {
                 self.source = before;
                 return None;
             }
         }
+        self.check_size(before)?;
         Some(self.commit(edits.iter().map(|(s, n, value)| (*s, *n, value.as_str()))))
+    }
+
+    fn check_size(&mut self, before: Rope) -> Option<()> {
+        if self.source.len_bytes() > MAX_BYTES && self.source.len_bytes() >= before.len_bytes() {
+            self.source = before;
+            self.refusal = Some(Refusal::Size);
+            return None;
+        }
+        Some(())
     }
 
     fn commit<'a>(&mut self, edits: impl IntoIterator<Item = (u32, u32, &'a str)>) -> Vec<u8> {
@@ -148,8 +174,13 @@ impl Replica {
 
     // An undo is a new local Yrs transaction. Publish only that transaction,
     // including its delete set, and use the same disjoint patches as peers.
-    fn navigate(&mut self, redo: bool) -> Option<(Vec<u8>, Vec<Edit>)> {
+    fn navigate(&mut self, redo: bool, plain: bool, both: bool) -> Option<(Vec<u8>, Vec<Edit>)> {
         self.valid.then_some(())?;
+        self.refusal = None;
+        // Validate the exact live history targets before Yrs allocates clocks
+        // or pops a stack. Snapshots omit the links used by later redo steps.
+        let mut predicted = None;
+        let mut refused = false;
         let update = Rc::new(RefCell::new(Vec::new()));
         let sink = update.clone();
         self.doc
@@ -159,18 +190,46 @@ impl Replica {
             .ok()?;
         let edits = self.observe_changes(|r| {
             if let Some(history) = &mut r.history {
-                history.reset();
-                if redo {
-                    history.redo_blocking();
-                } else {
-                    history.undo_blocking();
-                }
-                history.reset();
+                refused = history
+                    .navigate_text_if(redo, |delta| {
+                        let Some(edits) = changes(delta) else {
+                            return false;
+                        };
+                        let mut next = r.source.clone();
+                        for edit in &edits {
+                            if Self::splice(&mut next, edit.start, edit.length, &edit.text)
+                                .is_none()
+                            {
+                                return false;
+                            }
+                        }
+                        if next.len_bytes() > MAX_BYTES
+                            && next.len_bytes() >= r.source.len_bytes()
+                            && !edits.is_empty()
+                        {
+                            r.refusal = Some(Refusal::HistorySize);
+                            return false;
+                        }
+                        if !records::preserved(&r.source, &next, &edits, plain)
+                            || (both && !records::preserved(&r.source, &next, &edits, !plain))
+                        {
+                            r.refusal = Some(Refusal::Conversation);
+                            return false;
+                        }
+                        predicted = Some(next);
+                        true
+                    })
+                    .is_none();
             }
             Some(())
         });
         self.doc.unobserve_update_v1("history").ok()?;
-        Some((update.take(), edits?))
+        let edits = edits?;
+        if refused {
+            return None;
+        }
+        debug_assert!(predicted.is_none_or(|next| next == self.source));
+        Some((update.take(), edits))
     }
 
     fn observe_changes(
@@ -188,7 +247,7 @@ impl Replica {
         result?;
         let edits = output.take()?;
         for edit in &edits {
-            self.splice(edit.start, edit.length, &edit.text)?;
+            Self::splice(&mut self.source, edit.start, edit.length, &edit.text)?;
         }
         self.valid = true;
         Some(edits)
@@ -207,7 +266,7 @@ impl Replica {
     }
 
     fn position(&self, offset: u32, before: bool) -> Option<Vec<u8>> {
-        self.boundary(offset)?;
+        Self::boundary(&self.source, offset)?;
         let assoc = if before { Assoc::Before } else { Assoc::After };
         let index = self
             .text
@@ -229,7 +288,7 @@ impl Replica {
         if !std::ptr::eq(offset.branch.as_ref(), self.text.as_ref()) {
             return None;
         }
-        self.boundary(offset.index)?;
+        Self::boundary(&self.source, offset.index)?;
         Some(offset.index)
     }
 }

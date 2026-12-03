@@ -46,13 +46,29 @@ final class Replica {
         }
     }
 
+    private struct Refused: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private func accepted(_ bytes: LDBytes) throws -> Data {
+        if bytes.ptr != nil { return try Self.data(bytes) }
+        switch ld_refusal(handle) {
+        case 1: throw Refused(message: "This change exceeds the 5 MB document limit. Shorten the text and try again.")
+        case 2: throw Refused(message: "This change would exceed the 5 MB document limit. Nothing changed.")
+        case 3:
+            throw Refused(message: "This change would alter a conversation. Your text and undo history are unchanged.")
+        default: throw InvalidData()
+        }
+    }
+
     func edit(_ change: TextEdit) throws -> Data {
         guard let start = UInt32(exactly: change.range.location),
             let length = UInt32(exactly: change.range.length)
         else { throw InvalidData() }
         var text = change.text
         return try text.withUTF8 { bytes in
-            try Self.data(ld_edit(handle, start, length, bytes.baseAddress, bytes.count))
+            try accepted(ld_edit(handle, start, length, bytes.baseAddress, bytes.count))
         }
     }
 
@@ -62,7 +78,7 @@ final class Replica {
         if changes.count == 1 { return try edit(changes[0]) }
         let rows = changes.map { [$0.range.location, $0.range.length, $0.text] as [Any] }
         return try JSONSerialization.data(withJSONObject: rows).withUnsafeBytes { bytes in
-            try Self.data(ld_edit_many(handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count))
+            try accepted(ld_edit_many(handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count))
         }
     }
 
@@ -98,10 +114,10 @@ final class Replica {
     var canRedo: Bool { ld_can_navigate(handle, true) }
     func stopCapturing() { ld_stop_capture(handle) }
 
-    func navigate(redo: Bool) throws -> (Data, [TextEdit]) {
+    func navigate(redo: Bool, plain: Bool = false, both: Bool = false) throws -> (Data, [TextEdit]) {
         var edits = [TextEdit]()
         let update = try withUnsafeMutablePointer(to: &edits) { output in
-            try Self.data(ld_navigate(handle, redo, output, Self.collect))
+            try accepted(ld_navigate(handle, redo, plain, both, output, Self.collect))
         }
         return (update, edits)
     }
@@ -109,6 +125,13 @@ final class Replica {
     func position(_ offset: Int, before: Bool = false) throws -> Data {
         guard let index = UInt32(exactly: offset) else { throw InvalidData() }
         return try Self.data(ld_position(handle, index, before))
+    }
+
+    // Match EditorProjection.moved. Insertions at either edge stay outside
+    // a selection. A caret has one association so it cannot split in two.
+    func selection(_ range: NSRange) throws -> (Data, Data) {
+        let start = try position(range.location)
+        return (start, range.length == 0 ? start : try position(NSMaxRange(range), before: true))
     }
 
     func resolve(_ position: Data) -> Int? {

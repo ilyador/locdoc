@@ -64,7 +64,7 @@ extension Shelf {
 
     var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
     var name: String {
-        if folder || ["md", "fountain", "ink", "txt"].contains((trimmed as NSString).pathExtension.lowercased()) {
+        if folder || hasDocumentExtension(trimmed) {
             return trimmed
         }
         return trimmed + (original?.suffix ?? UserDefaults.standard.string(forKey: "newDocumentSuffix") ?? ".md")
@@ -301,6 +301,25 @@ struct FileMenu: View {
     }
 }
 
+extension Workspace {
+    func pickerLabel(documentPath: String?) -> String {
+        if owner { return api.origin.host ?? "Documents" }
+        return folder ?? documentPath ?? "Shared document"
+    }
+
+    static func pickerLabels(_ spaces: [Workspace], paths: [UUID: String]) -> [UUID: String] {
+        let names = spaces.map { $0.pickerLabel(documentPath: paths[$0.id]) }
+        let counts = Dictionary(grouping: names, by: { $0 }).mapValues(\.count)
+        return Dictionary(
+            uniqueKeysWithValues: zip(spaces, names).map { space, name in
+                let host = space.api.origin.host ?? "Locdoc"
+                let label =
+                    counts[name] == 1 ? name : name + " · " + host + " · " + String(space.id.uuidString.prefix(6))
+                return (space.id, label)
+            })
+    }
+}
+
 struct WorkspacePanel: View {
     let space: Workspace
     let appearance: (() -> Void)?
@@ -310,6 +329,7 @@ struct WorkspacePanel: View {
     let signOut: () -> Void
     @Environment(Library.self) private var library
     @State private var name: String?
+    @State private var labels = [UUID: String]()
     @State private var busy = false
     @State private var problem: String?
 
@@ -340,15 +360,25 @@ struct WorkspacePanel: View {
             if let appearance { option("TextAa", "Fonts and appearance", appearance) }
             if space.owner { option("Trash", "Recently deleted", trash) }
             ForEach(library.spaces.filter { $0.id != space.id }) { other in
-                option(
-                    "Files", other.folder ?? (other.owner ? other.api.origin.host ?? "Documents" : "Shared document")
-                ) {
+                option("Files", labels[other.id] ?? other.pickerLabel(documentPath: nil)) {
                     do { try library.select(other) } catch { problem = error.localizedDescription }
                 }
             }
             option("Plus", "Open workspace or link", connect)
             option("LockSimple", "Sign out", signOut)
-        }.problem($problem)
+        }
+        .problem($problem)
+        .task(id: library.spaces.map(\.id)) {
+            let spaces = library.spaces
+            var paths = [UUID: String]()
+            for other in spaces {
+                guard !Task.isCancelled else { return }
+                if let id = other.single, let listing = try? await Listing.read(from: other.directory) {
+                    paths[other.id] = listing.entries.first { $0.id == id }?.path
+                }
+            }
+            if !Task.isCancelled { labels = Workspace.pickerLabels(spaces, paths: paths) }
+        }
     }
 
     private func option(_ icon: String, _ text: String, _ run: @escaping () -> Void) -> some View {

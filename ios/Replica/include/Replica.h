@@ -23,8 +23,10 @@ LDBytes ld_edit_many(LDReplica *, const uint8_t *, size_t);
 typedef void (*LDEmit)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
 bool ld_can_navigate(const LDReplica *, bool redo);
 void ld_stop_capture(LDReplica *);
+// After a failed edit or navigation: 0 generic, 1 size, 2 history size, 3 conversation.
+uint8_t ld_refusal(const LDReplica *);
 // Empty bytes mean a peer already removed the captured edit.
-LDBytes ld_navigate(LDReplica *, bool redo, void *context, LDEmit emit);
+LDBytes ld_navigate(LDReplica *, bool redo, bool plain, bool both, void *context, LDEmit emit);
 bool ld_apply(LDReplica *, const uint8_t *, size_t, void *context, LDEmit emit);
 LDBytes ld_position(const LDReplica *, uint32_t offset, bool before);
 int64_t ld_resolve(const LDReplica *, const uint8_t *, size_t);

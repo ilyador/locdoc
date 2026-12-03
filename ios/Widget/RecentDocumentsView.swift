@@ -9,7 +9,7 @@ struct RecentDocumentsView: View {
     let snapshot: WidgetSnapshot?
     let date: Date
 
-    @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 14.5
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +18,7 @@ struct RecentDocumentsView: View {
                 Spacer()
                 Text("By date").font(LD.font(13)).foregroundStyle(LD.muted)
             }
-            .frame(height: 28).padding(.horizontal, 7).padding(.bottom, 10)
+            .frame(height: 28).padding(.horizontal, 7).padding(.bottom, 7)
             LD.line.frame(height: 1).padding(.horizontal, 7)
             if let snapshot, !snapshot.documents.isEmpty {
                 GeometryReader { area in
@@ -29,7 +29,7 @@ struct RecentDocumentsView: View {
                     VStack(spacing: 0) {
                         ForEach(rows) { document in
                             Link(destination: document.url(workspace: snapshot.workspace)) {
-                                row(document, latest: document.id == rows.first?.id)
+                                row(document)
                                     .frame(height: area.size.height / CGFloat(capacity))
                                     .contentShape(Rectangle())
                             }
@@ -38,7 +38,7 @@ struct RecentDocumentsView: View {
                         }
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, 3)
             } else {
                 VStack(spacing: 8) {
                     Glyph("FileText", 25).foregroundStyle(LD.accent)
@@ -49,49 +49,42 @@ struct RecentDocumentsView: View {
                 .foregroundStyle(LD.muted).padding(.horizontal)
             }
         }
-        .padding(.horizontal, 11).padding(.top, 16).padding(.bottom, 10)
+        .padding(.horizontal, 11).padding(.top, 16).padding(.bottom, 7)
         .foregroundStyle(LD.text)
         .environment(\.layoutDirection, .leftToRight)
     }
 
     static func capacity(height: CGFloat, titleSize: CGFloat) -> Int {
-        max(1, Int(height / max(44, ceil(titleSize * 2.25) + 11)))
+        // One title, two IBM Plex Sans reading lines and a little breathing room.
+        max(1, Int(height / (ceil(titleSize * 3.55) + 3)))
     }
 
-    private func row(_ document: WidgetDocument, latest: Bool) -> some View {
-        let path = document.path as NSString
-        let folder = path.deletingLastPathComponent
+    private func row(_ document: WidgetDocument) -> some View {
         let suffix = documentSuffix(document.path)
         let age = document.modified.flatMap { $0 > 0 ? recentAge($0, date) : nil }
+        let detail = titleSize * 0.82
         return HStack(alignment: .top, spacing: 7) {
-            Glyph("FileText", titleSize + 2).padding(.top, 2)
-                .foregroundStyle(latest ? LD.accent : LD.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(document.title).font(LD.font(titleSize, latest ? .semibold : .regular))
-                        .foregroundStyle(latest ? LD.accent : LD.text)
-                    if !suffix.isEmpty {
-                        Text(suffix).font(LD.font(titleSize * 0.74)).fixedSize()
+            Glyph("FileText", titleSize + 1).padding(.top, 2).foregroundStyle(LD.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(verbatim: document.title).font(LD.font(titleSize, .semibold))
+                        .foregroundStyle(LD.text)
+                    if !suffix.isEmpty { Text(suffix).fixedSize() }
+                    Spacer(minLength: 2)
+                    if document.shared {
+                        Glyph("LinkSimple", detail).accessibilityHidden(false).accessibilityLabel("Shared")
                     }
+                    if let age { Text(age).monospacedDigit().fixedSize() }
                 }
-                if document.shared || age != nil || !folder.isEmpty {
-                    HStack(spacing: 5) {
-                        if document.shared {
-                            Glyph("LinkSimple", 12).accessibilityHidden(false).accessibilityLabel("Shared")
-                        }
-                        if let age { Text(age).monospacedDigit().fixedSize() }
-                        if !folder.isEmpty {
-                            if age != nil { Text("·") }
-                            Text(folder.replacingOccurrences(of: "/", with: " / ")).truncationMode(.head)
-                        }
-                    }.font(LD.font(titleSize * 0.8))
-                }
+                .lineLimit(1)
+                Text(verbatim: document.preview ?? "")
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
+            .font(LD.font(detail))
         }
-        .lineLimit(1).foregroundStyle(LD.muted)
-        .padding(.horizontal, 7).padding(.vertical, 4)
-        .background(latest ? LD.soft : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(LD.muted)
+        .padding(.horizontal, 7)
         .accessibilityElement(children: .combine)
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-// Only display metadata crosses the App Group boundary. The workspace UUID
+// Only display fields and short reading excerpts cross into the App Group. The workspace UUID
 // identifies a local account. Neither the server URL nor a share token is needed.
 struct WidgetSnapshot: Codable, Equatable, Sendable {
     static let kind = "LocdocRecent"
@@ -25,6 +25,7 @@ struct WidgetDocument: Identifiable, Codable, Equatable, Sendable {
     let path: String
     let modified: Int64?
     let shared: Bool
+    var preview: String?
 
     func url(workspace: UUID) -> URL {
         URL(string: "locdoc://document")!.appending(path: workspace.uuidString).appending(component: id)

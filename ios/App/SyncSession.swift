@@ -22,6 +22,7 @@ final class SyncSession {
     private var cancellingUpload = false
     @ObservationIgnored private var sendingUploads = false
     private(set) var error: String?
+    @ObservationIgnored private(set) var editProblem: String?
     private var storageError: String?
     private var writes = 0
     private var dirty: String?
@@ -140,6 +141,7 @@ final class SyncSession {
 
     @discardableResult
     func edit(_ changes: [TextEdit]) -> Bool {
+        editProblem = nil
         guard editable, !changes.isEmpty, let replica else { return false }
         do {
             try WorkspaceWrites.shared.check(store.directory)
@@ -147,19 +149,33 @@ final class SyncSession {
             publish(update, changes: changes, notifyEditor: false)
             return true
         } catch {
-            self.error = error.localizedDescription
+            editProblem = error.localizedDescription
             return false
         }
     }
 
     func stopCapturing() { replica?.stopCapturing() }
-    func undo() throws { try navigate(redo: false) }
-    func redo() throws { try navigate(redo: true) }
+    func undo(plain: Bool? = nil) throws { try navigate(redo: false, plain: plain ?? storedPlain) }
+    func redo(plain: Bool? = nil) throws { try navigate(redo: true, plain: plain ?? storedPlain) }
 
-    private func navigate(redo: Bool) throws {
+    // A queued rename can switch the visible editor before the server
+    // confirms the extension. Either grammar may still own conversations.
+    var storedPlain: Bool {
+        let format = ((document?.path ?? "") as NSString).pathExtension.lowercased()
+        return format == "txt" || format == "ink"
+    }
+
+    private func navigate(redo: Bool, plain: Bool) throws {
         guard editable, let replica else { throw SyncFailure("This document is read-only.") }
         try WorkspaceWrites.shared.check(store.directory)
-        let (update, changes) = try replica.navigate(redo: redo)
+        let result: (Data, [TextEdit])
+        do {
+            result = try replica.navigate(redo: redo, plain: plain, both: plain != storedPlain)
+        } catch {
+            refreshHistory()
+            throw error
+        }
+        let (update, changes) = result
         // A peer may already have removed the entire captured insertion.
         guard !update.isEmpty else {
             refreshHistory()
@@ -181,8 +197,7 @@ final class SyncSession {
         refreshHistory()
         render(changes, notifyEditor: notifyEditor)
         if sentDiff {
-            send(SyncWire.frame([0, 2], update))
-            requestReceipt()
+            sendUpdate(update, kind: 2)
         }
     }
 
@@ -214,12 +229,7 @@ final class SyncSession {
     }
 
     func select(_ range: NSRange?) {
-        cursor = range.flatMap { range in
-            guard let start = try? position(range.location), let end = try? position(NSMaxRange(range)) else {
-                return nil
-            }
-            return (start, end)
-        }
+        cursor = range.flatMap { try? replica?.selection($0) }
         schedulePresence()
     }
 
@@ -332,6 +342,11 @@ final class SyncSession {
         session.uploadRevision += 1
         session.disconnect()
         session.retry()
+    }
+
+    static func previewSource(_ id: String, directory: URL) async throws -> String? {
+        if let session = active[directory.appendingPathComponent(id)], session.ready { return session.text }
+        return try await SyncStore(directory: directory).load(id)?.text
     }
 
     static func stopAll(directory: URL) {
@@ -665,6 +680,24 @@ final class SyncSession {
         if synced, sentDiff, editable, let request = checkpoint.request(for: dirty) { send(request) }
     }
 
+    // The server closes oversized frames before it can send a rejection.
+    // A reconnect diff includes CRDT history and can exceed the wire limit
+    // even when every individual edit and the visible source fit.
+    private func sendUpdate(_ update: Data, kind: UInt8) {
+        guard let frame = SyncWire.update(update, kind: kind, pending: pending) else {
+            reject("These changes are too large to sync. Download your draft before discarding it.")
+            return
+        }
+        send(frame)
+        sentDiff = true
+        requestReceipt()
+    }
+
+    func reply(to vector: Data) throws {
+        guard editable, let replica else { return }
+        sendUpdate(try replica.diff(vector), kind: 1)
+    }
+
     private func receive(_ bytes: Data, replica: Replica, replay: Bool) throws {
         var wire = SyncWire(bytes)
         switch try wire.number() {
@@ -673,9 +706,7 @@ final class SyncSession {
             let body = try wire.blob()
             switch kind {
             case 0:
-                if editable { send(SyncWire.frame([0, 1], try replica.diff(body))) }
-                sentDiff = true
-                requestReceipt()
+                try reply(to: body)
             case 1, 2:
                 let edits = try replica.apply(body)
                 if body != Data([0, 0]) { persist(.append(body, revision: nil, changed: !edits.isEmpty)) }

@@ -326,6 +326,109 @@
         }
 
         @MainActor
+        func testQueuedFormatRenameProtectsBothGrammarsForHistoryTypingAndCommands() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Records.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let original = "`[[comment(Sam): hello]]`"
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: original)))
+            let controls = EditorControls()
+            let surface = EditorSurface(
+                session: session, controls: controls, api: api, directory: directory,
+                style: EditorStyle(format: "txt", size: 12, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            let history = try XCTUnwrap(view.undoManager)
+            XCTAssertEqual(controls.projection.records.count, 1)
+            history.undo()
+            XCTAssertEqual(session.text, original)
+            XCTAssertTrue(controls.problem?.contains("conversation") == true)
+
+            XCTAssertTrue(history.canUndo)
+            XCTAssertFalse(history.canRedo)
+            // Returning to Markdown makes the same bytes literal. Retry
+            // the refused operation, then queue the plain-text rename again.
+            coordinator.style = EditorStyle(format: "md", size: 12, face: "JetBrains Mono")
+            coordinator.reload()
+            history.undo()
+            XCTAssertEqual(session.text, "")
+            history.redo()
+            XCTAssertEqual(session.text, original)
+            session.stopCapturing()
+            let body = (original as NSString).range(of: "hello")
+            view.textStorage.replaceCharacters(in: body, with: "edited")
+            XCTAssertTrue(session.text.contains("edited"))
+            history.undo()
+            XCTAssertEqual(session.text, original)
+            coordinator.style = EditorStyle(format: "txt", size: 12, face: "JetBrains Mono")
+            coordinator.reload()
+            controls.problem = nil
+            history.redo()
+            XCTAssertEqual(session.text, original)
+            XCTAssertTrue(controls.problem?.contains("conversation") == true)
+
+            XCTAssertTrue(history.canUndo)
+            XCTAssertTrue(history.canRedo)
+            coordinator.style = EditorStyle(format: "md", size: 12, face: "JetBrains Mono")
+            coordinator.reload()
+            history.redo()
+            XCTAssertTrue(session.text.contains("edited"))
+            history.undo()
+            XCTAssertEqual(session.text, original)
+            history.undo()
+            XCTAssertEqual(session.text, "")
+            history.redo()
+            XCTAssertEqual(session.text, original)
+            coordinator.style = EditorStyle(format: "txt", size: 12, face: "JetBrains Mono")
+            coordinator.reload()
+
+            // Markdown still owns this second record. In plain text a
+            // fence is ordinary prose, but on disk it would hide the thread.
+            let record = "[[comment(Sam): keep]]"
+            let insert = TextEdit(range: NSRange(), text: "Intro\n\n" + record + "\n")
+            XCTAssertTrue(session.edit(insert))
+            coordinator.remote([insert])
+            let saved = session.text
+            controls.problem = nil
+            let fence = TextEdit(range: NSRange(), text: "```\n")
+            coordinator.submit(EditorCommand(changes: [fence], selection: NSRange()))
+            XCTAssertEqual(session.text, saved)
+            XCTAssertNotNil(controls.problem)
+            controls.problem = nil
+            view.textStorage.replaceCharacters(in: NSRange(), with: fence.text)
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            XCTAssertEqual(session.text, saved)
+            XCTAssertNotNil(controls.problem)
+        }
+
+        @MainActor
+        func testRefusedPasteDoesNotReplaceSyncErrorOrBlockTheNextEdit() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Paste.md", directory: directory)
+            let session = SyncSession(id: document.id, api: API(origin: directory, token: nil), directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let syncError = session.error
+            let paste = TextEdit(range: NSRange(), text: String(repeating: "🍊", count: 1_250_001))
+            XCTAssertFalse(session.edit(paste))
+            XCTAssertTrue(session.editProblem?.contains("5 MB") == true)
+            XCTAssertEqual(session.error, syncError)
+            XCTAssertEqual(session.text, "")
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: "shorter")))
+            XCTAssertNil(session.editProblem)
+            XCTAssertEqual(session.error, syncError)
+            XCTAssertEqual(session.text, "shorter")
+        }
+
+        @MainActor
         func testUIKitHistoryRechecksPermissionAndRestoresFormattingAtomically() async throws {
             let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

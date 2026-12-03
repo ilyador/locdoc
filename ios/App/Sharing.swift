@@ -2,11 +2,26 @@ import SwiftUI
 
 enum ShareTarget: Hashable {
     case document(String)
-    case folder(String)
+    case folder(String, identity: String?)
 
     var folderPath: String? {
-        if case .folder(let path) = self { return path }
+        if case .folder(let path, _) = self { return path }
         return nil
+    }
+
+    var folderIdentity: String? {
+        if case .folder(_, let identity) = self { return identity }
+        return nil
+    }
+
+    func checkFolder(_ current: String?) throws {
+        guard folderPath != nil else { return }
+        guard let current else {
+            throw SyncFailure("Update the Locdoc server before sharing folders from this iPhone.")
+        }
+        guard let folderIdentity, !folderIdentity.isEmpty, current == folderIdentity else {
+            throw SyncFailure("This folder changed or is still syncing. Refresh and choose it again.")
+        }
     }
 
     var base: String {
@@ -49,15 +64,16 @@ private struct HiddenItem: Decodable {
 }
 
 private struct ShareState: Decodable {
-    let path, mediaToken: String?
+    let path, mediaToken, identity: String?
     var hiddenMedia: [HiddenItem]?
     var link: LinkAccess
     var mcp: MCPAccess
 
-    private enum CodingKeys: CodingKey { case path, mediaToken, hiddenMedia }
+    private enum CodingKeys: CodingKey { case path, mediaToken, hiddenMedia, identity }
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         path = try fields.decodeIfPresent(String.self, forKey: .path)
+        identity = try fields.decodeIfPresent(String.self, forKey: .identity)
         mediaToken = try fields.decodeIfPresent(String.self, forKey: .mediaToken)
         hiddenMedia = try fields.decodeIfPresent([HiddenItem].self, forKey: .hiddenMedia)
         link = try LinkAccess(from: decoder)
@@ -317,6 +333,7 @@ private struct ShareForm: View {
             }
             let value: ShareState = try await api.get(target.read)
             try Task.checkCancellation()
+            try target.checkFolder(value.identity)
             state = value
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
@@ -337,13 +354,14 @@ private struct ShareForm: View {
     private func update(_ permission: String, rotate: Bool = false) {
         guard rotate || state?.link.permission != permission else { return }
         struct Request: Encodable {
-            let path: String?
+            let path, identity: String?
             let permission: String
             let rotate: Bool
         }
         copied = false
         perform {
-            let request = Request(path: target.folderPath, permission: permission, rotate: rotate)
+            let request = Request(
+                path: target.folderPath, identity: target.folderIdentity, permission: permission, rotate: rotate)
             let data = try await api.data(target.base + "/share", method: "POST", body: JSONEncoder().encode(request))
             state?.link = try JSONDecoder().decode(LinkAccess.self, from: data)
         }
@@ -351,11 +369,11 @@ private struct ShareForm: View {
 
     private func changeMCP(_ allowed: Bool) {
         struct Request: Encodable {
-            let path: String?
+            let path, identity: String?
             let allowed: Bool
         }
         perform {
-            let request = Request(path: target.folderPath, allowed: allowed)
+            let request = Request(path: target.folderPath, identity: target.folderIdentity, allowed: allowed)
             let data = try await api.data(target.base + "/mcp", method: "POST", body: JSONEncoder().encode(request))
             state?.mcp = try JSONDecoder().decode(MCPAccess.self, from: data)
         }

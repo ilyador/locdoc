@@ -448,24 +448,21 @@ final class EditorControls {
         guard let range = anchor.resolve(session), let view, view.isEditable else { return }
         let visible = projection.visible(range)
         guard NSMaxRange(visible) <= view.textStorage.length,
-            view.textStorage.mutableString.substring(with: visible) == linkLabel
+            view.textStorage.mutableString.substring(with: visible).utf8.elementsEqual(linkLabel.utf8)
         else {
             problem = "The selected text changed. Select the link text again."
             return
         }
-        let label = (linkLabel.isEmpty ? suggested : linkLabel)
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
         let url = destination.replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E")
-        if !linkLabel.isEmpty && label == linkLabel {
-            submit?(
-                .wrap(
-                    visible, in: view.textStorage.mutableString, map: projection, before: "[",
-                    after: "](<\(url)>)"))
-        } else {
+        let suffix = "](<\(url)>)"
+        if linkLabel.isEmpty {
+            let label = suggested.replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
             view.selectedRange = visible
-            insert("[\(label)](<\(url)>)")
+            insert("[" + label + suffix)
+        } else {
+            submit?(.link(visible, in: view.textStorage.mutableString, suffix: suffix, map: projection))
         }
     }
 

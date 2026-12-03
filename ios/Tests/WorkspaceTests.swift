@@ -138,7 +138,55 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try api.request("//example.org"))
         XCTAssertThrowsError(try Address("https://notes.example@other.example"))
         XCTAssertThrowsError(try Address("https://notes.example/s/"))
-        XCTAssertEqual(ShareTarget.folder("A+B & C").read, "/api/folders/share?path=A%2BB%20%26%20C")
+        let folder = ShareTarget.folder("A+B & C", identity: "original")
+        XCTAssertEqual(folder.read, "/api/folders/share?path=A%2BB%20%26%20C")
+        XCTAssertNoThrow(try folder.checkFolder("original"))
+        XCTAssertThrowsError(try folder.checkFolder("replacement"))
+        XCTAssertThrowsError(try folder.checkFolder(nil))
+        XCTAssertThrowsError(try ShareTarget.folder("A", identity: nil).checkFolder("replacement"))
+        XCTAssertNoThrow(try ShareTarget.document(id).checkFolder(nil))
+    }
+
+    func testOrphanedDraftRemainsReachableInFoldersAndSearch() {
+        let file = Entry(Document.empty(id: "draft", path: "Gone/Notes.md", state: ""))
+        for needle in ["", "Notes", "Gone"] {
+            let input = TreeInput(
+                entries: [file], byDate: false, needle: needle, expanded: [], collapsedMatches: [])
+            XCTAssertEqual(input.rows().map(\.id), ["draft"])
+        }
+    }
+
+    func testOfflineCountTracksOnlyListedCopiesAcrossChanges() {
+        let file = Entry(Document.empty(id: "draft", path: "Notes.md", state: ""))
+        var count = OfflineAvailability()
+        count.rebuild([file]) { _ in false }
+        count.update("unlisted", ready: true)
+        XCTAssertEqual(count.ready, 0)
+        count.update("draft", ready: true)
+        count.update("draft", ready: true)
+        XCTAssertEqual(count.ready, 1)
+        count.update("draft", ready: false)
+        XCTAssertEqual(count.ready, 0)
+        count.rebuild([file]) { _ in true }
+        XCTAssertEqual(count.ready, 1)
+        count.rebuild([]) { _ in true }
+        XCTAssertEqual(count.total, 0)
+        XCTAssertEqual(count.ready, 0)
+    }
+
+    func testWorkspaceLabelsUseCachedPathsAndDistinguishEqualNames() {
+        func share(_ id: String) -> Workspace {
+            let api = API(origin: URL(string: "https://notes.example")!, token: id)
+            return Workspace(id: UUID(), scope: "fixture", api: api, name: "", folder: nil, single: id)
+        }
+        let a = share("first")
+        let b = share("second")
+        let c = share("third")
+        let labels = Workspace.pickerLabels(
+            [a, b, c], paths: [a.id: "Notes.md", b.id: "Notes.md", c.id: "Script.fountain"])
+        XCTAssertEqual(labels[c.id], "Script.fountain")
+        XCTAssertTrue(labels[a.id]?.hasPrefix("Notes.md") == true)
+        XCTAssertNotEqual(labels[a.id], labels[b.id])
     }
 
     func testNestedRecencyAndSearch() throws {
@@ -289,6 +337,10 @@ extension WorkspaceTests {
         let copy = OfflineCopy(file: version, media: [media])
         XCTAssertFalse(copy.needsCheck(at: copy.checked.addingTimeInterval(59)))
         XCTAssertTrue(copy.needsCheck(at: copy.checked.addingTimeInterval(60)))
+        let stable = OfflineCopy(file: version, media: [], mutable: false)
+        let discussion = OfflineCopy(file: version, media: [], mutable: true)
+        XCTAssertFalse(stable.needsCheck(at: stable.checked.addingTimeInterval(86400)))
+        XCTAssertTrue(discussion.needsCheck(at: discussion.checked.addingTimeInterval(60)))
         let empty = try await store.offlineCopies()
         XCTAssertNil(empty[doc.id], "Text alone is incomplete")
         try await store.markOffline(doc.id, copy)

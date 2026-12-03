@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 
 extension Notification.Name {
+    static let documentTextChanged = Notification.Name("Locdoc.documentTextChanged")
     static let inkChapterUpdated = Notification.Name("Locdoc.inkChapterUpdated")
 }
 
@@ -119,9 +120,17 @@ final class SyncStore: @unchecked Sendable {
     private func flush() throws {
         while let (id, change) = Self.waiting[directory.path]?.first {
             try database().apply(change, id: id)
+            switch change {
+            case .save, .append(_, _, true): notifyTextChange(id)
+            default: break
+            }
             Self.waiting[directory.path]?.removeFirst()
         }
         Self.waiting[directory.path] = nil
+    }
+
+    private func notifyTextChange(_ id: String) {
+        NotificationCenter.default.post(name: .documentTextChanged, object: directory.appendingPathComponent(id))
     }
 
     func submit(_ change: Change, id: String, done: @escaping @MainActor (Error?) -> Void) {
@@ -224,6 +233,7 @@ final class SyncStore: @unchecked Sendable {
                 revision != nil || creation != nil
             else { throw SyncFailure("The draft changed. Review it again.") }
             try db.query("DELETE FROM docs WHERE id=?", [.string(id)])
+            self.notifyTextChange(id)
         }
     }
 
@@ -234,6 +244,27 @@ final class SyncStore: @unchecked Sendable {
                 if let id = row.string(0) { ids.insert(id) }
             }
             return ids
+        }
+    }
+
+    // Snapshot before requesting the tree. A creation confirmed during that
+    // request may be absent from its response and needs another listing.
+    @MainActor func confirmedCreations() async throws -> Set<String> {
+        try await perform { db in
+            var ids = Set<String>()
+            try db.query("SELECT id FROM confirmed_creations") { row in
+                if let id = row.string(0) { ids.insert(id) }
+            }
+            return ids
+        }
+    }
+
+    @MainActor func reconciledCreations(_ ids: Set<String>) async throws {
+        guard !ids.isEmpty else { return }
+        try await perform { db in
+            for id in ids {
+                try db.query("DELETE FROM confirmed_creations WHERE id=?", [.string(id)])
+            }
         }
     }
 
@@ -268,7 +299,12 @@ final class SyncStore: @unchecked Sendable {
     @MainActor func localDocuments(uploads: Set<String>) async throws -> [Document] {
         try await perform { db in
             var documents = [Document]()
-            try db.query("SELECT metadata FROM docs WHERE creation IS NOT NULL OR dirty IS NOT NULL") { row in
+            try db.query(
+                """
+                SELECT metadata FROM docs WHERE creation IS NOT NULL OR dirty IS NOT NULL
+                    OR id IN (SELECT id FROM confirmed_creations)
+                """
+            ) { row in
                 documents.append(try JSONDecoder().decode(Document.self, from: row.data(0)))
             }
             for id in uploads.subtracting(documents.map(\.id)) {
@@ -306,6 +342,7 @@ final class SyncStore: @unchecked Sendable {
             try db.apply(.save(document, state, creation: creation), id: document.id)
             return (true, false)
         }
+        if result.accepted { notifyTextChange(document.id) }
         // A tree refresh can precede the download. Replay any open story
         // that previously read the older chapter from the journal.
         if result.changed {
@@ -353,6 +390,9 @@ private final class Database {
             CREATE TABLE IF NOT EXISTS offline_copies(
                 id TEXT PRIMARY KEY REFERENCES docs(id) ON DELETE CASCADE, receipt BLOB NOT NULL)
             """)
+        // A snapshot replacement rewrites docs and cascades to its cached
+        // data. This listing receipt must survive that replacement.
+        try query("CREATE TABLE IF NOT EXISTS confirmed_creations(id TEXT PRIMARY KEY)")
         // A growing script must stay off the pages changed by each keystroke.
         try query(
             """
@@ -479,6 +519,11 @@ private final class Database {
                     try query("DELETE FROM updates WHERE id=?", [key])
                 }
             case .metadata(let document, let created):
+                if created {
+                    try query(
+                        "INSERT OR IGNORE INTO confirmed_creations SELECT id FROM docs WHERE id=? AND creation IS NOT NULL",
+                        [key])
+                }
                 let sql =
                     created
                     ? "UPDATE docs SET metadata=?, creation=NULL WHERE id=?" : "UPDATE docs SET metadata=? WHERE id=?"
@@ -516,10 +561,12 @@ struct OfflineCopy: Codable {
     // manifest contained no media and comments have been stored.
     let media: [OfflineMedia]?
     var epoch: String?
+    var mutable: Bool?
     var checked = Date()
 
     func needsCheck(at now: Date) -> Bool {
-        guard let media else { return true }
-        return !media.isEmpty && (now < checked || now.timeIntervalSince(checked) >= 60)
+        guard media != nil else { return true }
+        // A missing flag means the cache predates the manifest check.
+        return mutable != false && (now < checked || now.timeIntervalSince(checked) >= 60)
     }
 }

@@ -75,3 +75,49 @@ extension WidgetSnapshot {
         return true
     }
 }
+
+// One cache per shelf, bounded by the widget's recent rows. A committed
+// edit invalidates just that excerpt, including a read still in flight.
+@MainActor
+final class WidgetPreviews {
+    private struct Excerpt {
+        let format: String
+        let text: String
+    }
+
+    private var watched = Set<String>()
+    private var excerpts = [String: Excerpt]()
+    private var generation = 0
+    private var changed = Set<String>()
+
+    func invalidate(_ id: String) -> Bool {
+        guard watched.contains(id) else { return false }
+        changed.insert(id)
+        return true
+    }
+
+    func fill(_ snapshot: WidgetSnapshot, directory: URL) async -> WidgetSnapshot? {
+        generation += 1
+        let ticket = generation
+        var documents = snapshot.documents
+        watched = Set(documents.map(\.id))
+        excerpts = excerpts.filter { watched.contains($0.key) }
+        changed.formIntersection(watched)
+        for index in documents.indices {
+            let row = documents[index]
+            let format = (row.path as NSString).pathExtension.lowercased()
+            // A write during extraction stays dirty for the next pass.
+            // Continuous typing must not starve the other rows.
+            if changed.remove(row.id) != nil { excerpts[row.id] = nil }
+            if excerpts[row.id]?.format != format {
+                guard let source = try? await SyncSession.previewSource(row.id, directory: directory) else { continue }
+                let text = await ReadingWords.preview(source, format: format)
+                guard generation == ticket, !Task.isCancelled else { return nil }
+                excerpts[row.id] = Excerpt(format: format, text: text)
+            }
+            documents[index].preview = excerpts[row.id]?.text
+        }
+        guard generation == ticket, !Task.isCancelled else { return nil }
+        return WidgetSnapshot(workspace: snapshot.workspace, documents: documents)
+    }
+}

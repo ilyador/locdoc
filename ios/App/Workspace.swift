@@ -104,7 +104,10 @@ enum Accounts {
         let revision = shelf.widgetRevision
         let current = generation
         guard revision > 0, spaces.first?.id == id, let file = Self.widgetFile else { return }
-        let snapshot = await WidgetSnapshot.recent(workspace: id, entries: shelf.entries)
+        let rows = await WidgetSnapshot.recent(workspace: id, entries: shelf.entries)
+        guard !Task.isCancelled, shelf.widgetRevision == revision,
+            let snapshot = await shelf.previews.fill(rows, directory: shelf.space.directory)
+        else { return }
         guard !Task.isCancelled, generation == current, spaces.first?.id == id,
             shelf.widgetRevision == revision
         else { return }
@@ -295,12 +298,55 @@ private actor ListingWriter {
     }
 }
 
+// Rebuild on listing changes, then update one ID per download. The drawer
+// can display progress without scanning every document for each receipt.
+struct OfflineAvailability {
+    private var listed = Set<String>()
+    private var available = Set<String>()
+    var total: Int { listed.count }
+    var ready: Int { available.count }
+
+    mutating func rebuild(_ entries: [Entry], ready: (String) -> Bool) {
+        listed = Set(entries.compactMap(\.id))
+        available = listed.filter(ready)
+    }
+
+    mutating func update(_ id: String, ready: Bool) {
+        if ready && listed.contains(id) { available.insert(id) } else { available.remove(id) }
+    }
+}
+
+// A partial walk can omit a live document. Check one omitted creation per
+// poll, oldest first, and give each ID at least a minute between checks.
+struct CreationChecks {
+    private var next = [String: ContinuousClock.Instant]()
+
+    mutating func probe(_ missing: Set<String>, now: ContinuousClock.Instant = .now) -> String? {
+        next = next.filter { missing.contains($0.key) }
+        let unseen = missing.first { next[$0] == nil }
+        let oldest = next.min { $0.value < $1.value }
+        guard let id = unseen ?? oldest.flatMap({ $0.value <= now ? $0.key : nil }) else { return nil }
+        next[id] = now + .seconds(60)
+        return id
+    }
+
+    static func removed(_ error: Error) -> Bool {
+        // Only Store.doc's explicit missing-identity response counts. A
+        // proxy 404 or an inaccessible file says nothing about retirement.
+        guard let failure = error as? APIError else { return false }
+        return failure.status == 404 && failure.message == "Document not found."
+    }
+}
+
 @MainActor @Observable final class Shelf {
     var space: Workspace
     let files: FileQueue
     var fileChanges: [FileQueue.Item] = []
     var comments: [CommentJournal.Command] = []
-    var entries: [Entry] = []
+    var entries: [Entry] = [] {
+        didSet { recount() }
+    }
+    private(set) var availability = OfflineAvailability()
     private var versions: [String: OfflineVersion] = [:]
     private var copies: [String: OfflineCopy] = [:] {
         didSet { copyRevision += 1 }
@@ -322,11 +368,24 @@ private actor ListingWriter {
         return versions[id] == copy.file && copy.media != nil
     }
 
+    private func record(_ copy: OfflineCopy?, for id: String) {
+        copies[id] = copy
+        let ready = available(id)
+        availability.update(id, ready: ready)
+    }
+
+    private func recount() {
+        var next = OfflineAvailability()
+        next.rebuild(entries, ready: available)
+        availability = next
+    }
+
     private func indexVersions() {
         versions = Dictionary(
             uniqueKeysWithValues: listing.entries.compactMap { entry in
                 entry.id.map { ($0, OfflineVersion(entry)) }
             })
+        recount()
     }
     var pending: Set<String> = []
     var notice: String?
@@ -337,10 +396,30 @@ private actor ListingWriter {
         }
     }
     private(set) var widgetRevision = 0
+    @ObservationIgnored let previews = WidgetPreviews()
+    @ObservationIgnored private var previewUpdate: Task<Void, Never>?
+
+    func widgetTextChanged(_ url: URL) {
+        guard url.deletingLastPathComponent().path == space.directory.path,
+            previews.invalidate(url.lastPathComponent), previewUpdate == nil
+        else { return }
+        previewUpdate = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            self?.flushWidget()
+        }
+    }
+
+    func flushWidget() {
+        guard let update = previewUpdate else { return }
+        update.cancel()
+        previewUpdate = nil
+        widgetRevision += 1
+    }
     var refreshID = 0
     private var listing = Listing()
     private var loaded = false
     private var changedListing = false
+    @ObservationIgnored private var creationChecks = CreationChecks()
     private var downloadProblem: String?
 
     init(_ space: Workspace) {
@@ -352,16 +431,16 @@ private actor ListingWriter {
     func refresh() { refreshID += 1 }
 
     func discardedCopy(_ id: String) {
-        copies[id] = nil
+        record(nil, for: id)
         if selection.last == id, space.single == nil, versions[id] == nil { selection = [] }
         refresh()
     }
 
     private func local() async throws {
         let directory = space.directory
-        let unsent = try await SyncSession.localDocuments(directory: directory).map(Entry.init)
+        let local = try await SyncSession.localDocuments(directory: directory).map(Entry.init)
         let ids = Set(listing.entries.compactMap(\.id))
-        let missing = unsent.filter { !($0.id.map(ids.contains) ?? false) }
+        let missing = local.filter { !($0.id.map(ids.contains) ?? false) }
         let next = try await files.project(listing.entries + missing)
         let changes = try await files.items()
         let comments = try await CommentJournal.shared.pending(directory)
@@ -386,6 +465,7 @@ private actor ListingWriter {
             !Task.isCancelled, revision == copyRevision
         {
             copies = saved
+            recount()
         }
         #if os(iOS)
             let fonts = Task {
@@ -443,6 +523,8 @@ private actor ListingWriter {
                 do { try await files.replay(api: space.api, pending: dirty.union(waiting)) } catch {
                     failures.append(error.localizedDescription)
                 }
+                let store = SyncStore(directory: directory)
+                let confirmed = space.owner ? try await store.confirmedCreations() : []
                 if let id = space.single {
                     let changed: Bool
                     do {
@@ -473,10 +555,23 @@ private actor ListingWriter {
                     changedListing = true
                 }
                 if changedListing {
+                    try await listing.write(to: directory)
+                    try Task.checkCancellation()
                     changedListing = false
-                    do { try await listing.write(to: directory) } catch {
-                        changedListing = true
-                        throw error
+                }
+                try Task.checkCancellation()
+                let listed = confirmed.filter { versions[$0] != nil }
+                try await store.reconciledCreations(listed)
+                if let id = creationChecks.probe(confirmed.subtracting(listed)) {
+                    do {
+                        _ = try await API.$preparingOffline.withValue(true) {
+                            try await space.api.data("/api/docs/\(id)/offline")
+                        }
+                    } catch  where CreationChecks.removed(error) {
+                        try Task.checkCancellation()
+                        try await store.reconciledCreations([id])
+                    } catch {
+                        failures.append(error.localizedDescription)
                     }
                 }
                 try Task.checkCancellation()
@@ -513,12 +608,12 @@ private actor ListingWriter {
                 let text = OfflineCopy(file: version, media: nil, epoch: document.collaborationEpoch)
                 try await store.markOffline(id, text)
                 guard current() else { return }
-                copies[id] = text
+                record(text, for: id)
             }
             let copy = try await cacheExtras(document, version: version)
             guard current() else { return }
             try await store.markOffline(id, copy)
-            if current() { copies[id] = copy }
+            if current() { record(copy, for: id) }
         }
         if !Task.isCancelled { downloadProblem = failure }
     }
@@ -549,7 +644,7 @@ private actor ListingWriter {
         guard current(), let version = check.file else { return }
         if let change = check.change, change != lastChange {
             lastChange = change
-            copies[id] = nil
+            record(nil, for: id)
         }
         openProblem = nil
         guard check.connected else { return }
@@ -572,9 +667,9 @@ private actor ListingWriter {
                 guard current() else { return }
                 try await store.markOffline(id, copy)
                 guard current() else { return }
-                copies[id] = copy
+                record(copy, for: id)
                 openProblem = nil
-                if copy.media?.isEmpty == true { return }
+                if copy.mutable == false { return }
                 try await Task.sleep(for: .seconds(60))
             } catch {
                 guard current() else { return }
@@ -595,7 +690,7 @@ private actor ListingWriter {
             let changedEpoch = previous.epoch != document.collaborationEpoch
             if previous.media != nil && (changedEpoch || previous.media != media) {
                 let text = OfflineCopy(file: previous.file, media: nil, epoch: previous.epoch)
-                copies[id] = text
+                record(text, for: id)
                 try await SyncStore(directory: directory).markOffline(id, text)
             }
             if changedEpoch { throw SyncFailure("Reopen the recovered document to refresh its offline copy.") }
@@ -604,6 +699,7 @@ private actor ListingWriter {
         try await EditorCache(directory: directory).preloadMedia(
             api: space.api, document: document, changedMedia: changedMedia)
         _ = try await comments
-        return OfflineCopy(file: version, media: media, epoch: document.collaborationEpoch)
+        return OfflineCopy(
+            file: version, media: media, epoch: document.collaborationEpoch, mutable: document.offlineMutable)
     }
 }

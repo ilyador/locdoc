@@ -147,9 +147,26 @@ extern "C" fn ld_stop_capture(r: &mut Replica) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn ld_navigate(r: &mut Replica, redo: bool, context: *mut c_void, emit: Emit) -> Bytes {
+extern "C" fn ld_refusal(r: &Replica) -> u8 {
+    match r.refusal {
+        None => 0,
+        Some(Refusal::Size) => 1,
+        Some(Refusal::HistorySize) => 2,
+        Some(Refusal::Conversation) => 3,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn ld_navigate(
+    r: &mut Replica,
+    redo: bool,
+    plain: bool,
+    both: bool,
+    context: *mut c_void,
+    emit: Emit,
+) -> Bytes {
     Bytes::result(|| {
-        let (update, edits) = r.navigate(redo)?;
+        let (update, edits) = r.navigate(redo, plain, both)?;
         deliver(edits, context, emit);
         Some(update)
     })

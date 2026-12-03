@@ -201,6 +201,12 @@ struct API: Codable, Sendable {
         return try await send(request).0
     }
 
+    func comments(_ document: String, pending: UUID?) async throws -> Data {
+        var request = try request("/api/docs/\(document)/comments")
+        request.setValue(pending?.uuidString, forHTTPHeaderField: "X-Locdoc-Pending-Comment")
+        return try await send(request).0
+    }
+
     func get<T: Decodable>(_ path: String) async throws -> T {
         try JSONDecoder().decode(T.self, from: await data(path))
     }

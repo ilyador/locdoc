@@ -3,6 +3,17 @@ import XCTest
 @testable import Locdoc
 
 final class ReadingWordsTests: XCTestCase {
+    func testWidgetExcerptUsesReadingTextAndBoundsUnicode() async {
+        let source =
+            "## Heading\n\n**Read** [this](private.md)\n\n[[comment(Sam): " + String(repeating: "hidden ", count: 200)
+            + "]]\n\nNext"
+        let preview = await ReadingWords.preview(source, format: "md")
+        XCTAssertEqual(preview, "Heading Read this Next")
+        let emoji = await ReadingWords.preview(String(repeating: "👩🏽‍💻", count: 500), format: "txt")
+        XCTAssertLessThanOrEqual(emoji.utf8.count, 640)
+        XCTAssertEqual(emoji, String(repeating: "👩🏽‍💻", count: emoji.count))
+    }
+
     // Shared examples from the web word-count, plain-text, Ink and Fountain tests.
     func testReadingContent() async {
         let plain =

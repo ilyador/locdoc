@@ -192,6 +192,15 @@ actor FileQueue {
             guard parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") }) else {
                 throw SyncFailure("Choose a valid path.")
             }
+            if kind == .moveFile {
+                guard hasDocumentExtension(destination) else {
+                    throw SyncFailure("Document names must end with .md, .fountain, .ink or .txt.")
+                }
+                let parent = parentFolder(destination)
+                guard parent.isEmpty || entries.contains(where: { $0.folder && $0.path == parent }) else {
+                    throw SyncFailure("Choose an existing destination folder.")
+                }
+            }
             guard !entries.contains(where: { $0.path == destination }) else {
                 throw SyncFailure("That name is already taken.")
             }
@@ -358,6 +367,22 @@ actor FileQueue {
     func reconciled() async throws {
         let ids = observedReceipts
         guard !ids.isEmpty else { return }
+        // Once the delete projection is retired, an unlisted creation must
+        // not bring the trashed file back into the drawer. A queued restore
+        // carries the same entries and may already have brought it back.
+        var deleted = Set<String>()
+        for record in try await Self.journal.read(file) {
+            if record.complete && ids.contains(record.command.id) && record.command.kind.deleting {
+                deleted.formUnion(record.removed.compactMap(\.id))
+            } else if record.command.kind == .restore {
+                deleted.subtract(record.removed.compactMap(\.id))
+            }
+        }
+        if !deleted.isEmpty {
+            let store = SyncStore(directory: file.deletingLastPathComponent())
+            let confirmed = try await store.confirmedCreations()
+            try await store.reconciledCreations(deleted.intersection(confirmed))
+        }
         try await Self.journal.change(file) { records, _ in
             records.removeAll { $0.complete && ids.contains($0.command.id) }
         }

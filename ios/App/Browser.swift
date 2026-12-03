@@ -13,7 +13,13 @@ struct FileRow: Identifiable {
                         || $0.label.localizedCaseInsensitiveContains(search))
             }.sorted(by: Entry.byDate).map { FileRow(entry: $0, depth: 0) }
         }
-        let children = Dictionary(grouping: entries, by: \.parent)
+        // A local draft can outlive its parent on disk. Keep disconnected
+        // branches reachable at the root, including during folder search.
+        let folders = Set(entries.lazy.filter(\.folder).map(\.path))
+        let children = Dictionary(grouping: entries) { entry in
+            let parent = entry.parent
+            return folders.contains(parent) ? parent : ""
+        }
         var newest = [String: Int64]()
         for file in entries where !file.folder {
             var parent = file.parent
@@ -130,7 +136,7 @@ private struct MenuAnchor: PreferenceKey {
 
 // A download changes the offline count repeatedly. Resort only when the
 // listing or its filters change, and defer all hidden drawer work until open.
-private struct TreeInput: Equatable {
+struct TreeInput: Equatable {
     let entries: [Entry]
     let byDate: Bool
     let needle: String
@@ -170,7 +176,7 @@ struct Browser: View {
     @State private var menu: Entry?
     private enum Panel: Hashable {
         case settings, connect, trash, pending
-        case share(String)
+        case share(ShareTarget)
     }
     @State private var panel: Panel?
     @State private var details = false
@@ -225,7 +231,7 @@ struct Browser: View {
             } else {
                 sharedNote
             }
-            if !searching && draft == nil { footer }
+            if visible && !searching && draft == nil { footer }
         }
         .overlayPreferenceValue(MenuAnchor.self) { anchor in
             if let menu, let anchor {
@@ -255,9 +261,9 @@ struct Browser: View {
                     })
             case .connect:
                 Connect { panel = nil }
-            case .share(let path):
+            case .share(let target):
                 Sharing(
-                    api: space.api, target: .folder(path), name: space.name,
+                    api: space.api, target: target, name: space.name,
                     directory: space.directory, changed: shelf.refresh, close: { panel = nil })
             case .trash:
                 Trash(shelf: shelf) { panel = nil }
@@ -288,12 +294,17 @@ struct Browser: View {
             if selected == nil, let first = entries.compactMap(\.id).first { shelf.selection = [first] }
         }
         .onChange(of: shelf.selection) { _, _ in shelf.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .documentTextChanged).receive(on: DispatchQueue.main)) {
+            if let url = $0.object as? URL { shelf.widgetTextChanged(url) }
+        }
         .task(id: shelf.widgetRevision) { await library.publishWidget(shelf) }
         .task(id: shelf.refreshID) { await shelf.run() }
         .task(id: phase) {
             if phase == .active { await library.refreshProfile(shelf) }
         }
-        .onChange(of: phase) { _, next in if next == .active { shelf.refresh() } }
+        .onChange(of: phase) { _, next in
+            if next == .active { shelf.refresh() } else { shelf.flushWidget() }
+        }
         .confirmationDialog(
             "Move to Recently deleted?",
             isPresented: Binding(
@@ -415,12 +426,12 @@ struct Browser: View {
                     create(true, in: parent)
                 } label: {
                     Glyph("Folder", 16).frame(width: 32, height: 32)
-                }.accessibilityLabel("New folder")
+                }.disabled(draft != nil).accessibilityLabel("New folder")
                 Button {
                     create(false, in: byDate ? "" : parent)
                 } label: {
                     Glyph("Plus", 16).frame(width: 32, height: 32)
-                }.accessibilityLabel("New document")
+                }.disabled(draft != nil).accessibilityLabel("New document")
             }
         }.foregroundStyle(LD.secondary).padding(.bottom, 1)
             .background(alignment: .bottom) { LD.line.frame(height: 1) }
@@ -505,13 +516,13 @@ struct Browser: View {
                     close()
                 }
             } label: {
-                DrawerRow(entry: entry, byDate: byDate, open: open, active: active)
+                DrawerRow(entry: entry, byDate: byDate, open: open, active: active, atRoot: row.depth == 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle())
             }.accessibilityAddTraits(active ? .isSelected : [])
             if space.owner {
                 if entry.folder {
                     Button {
-                        panel = .share(entry.path)
+                        panel = .share(.folder(entry.path, identity: entry.identity))
                     } label: {
                         Glyph("ShareNetwork", 16).frame(width: 32, height: 35).contentShape(Rectangle())
                     }
@@ -523,6 +534,7 @@ struct Browser: View {
                 } label: {
                     Glyph("DotsThree", 18).frame(width: 32, height: byDate ? 49 : 35).contentShape(Rectangle())
                 }
+                .disabled(draft != nil)
                 .accessibilityLabel("More actions for \(entry.label)")
                 .anchorPreference(key: MenuAnchor.self, value: .bounds) { menu?.path == entry.path ? $0 : nil }
             }
@@ -534,7 +546,7 @@ struct Browser: View {
         .foregroundStyle(active ? LD.accent : LD.muted)
         .background(active ? LD.soft : Color.clear, in: RoundedRectangle(cornerRadius: 5))
         .onLongPressGesture {
-            if space.owner {
+            if space.owner && draft == nil {
                 menu = entry
                 cursor = entry
             }
@@ -542,6 +554,7 @@ struct Browser: View {
     }
 
     private func create(_ folder: Bool, in parent: String) {
+        guard draft == nil else { return }
         let next = FileDraft(parent: parent, folder: folder)
         next.revealParent(in: &expanded)
         query = ""
@@ -551,10 +564,11 @@ struct Browser: View {
 
     private func act(_ action: FileMenu.Action, on entry: Entry) {
         menu = nil
+        guard draft == nil else { return }
         switch action {
         case .create(let folder): create(folder, in: byDate ? "" : entry.folder ? entry.path : entry.parent)
         case .rename: draft = FileDraft(parent: entry.parent, folder: entry.folder, original: entry)
-        case .share: panel = .share(entry.path)
+        case .share: panel = .share(.folder(entry.path, identity: entry.identity))
         case .delete: deleting = entry
         case .copy(let relative):
             let root = relative ? nil : space.root
@@ -600,15 +614,15 @@ struct Browser: View {
     }
 
     private var footer: some View {
-        let ids = shelf.entries.compactMap(\.id)
-        let count = ids.filter { shelf.available($0) }.count
+        let total = shelf.availability.total
+        let count = shelf.availability.ready
         let queued = !shelf.fileChanges.isEmpty || !shelf.comments.isEmpty
         let waiting = queued || !shelf.pending.isEmpty
         let attention = shelf.offlineProblem != nil
         let status: String
         if attention && waiting {
             status = "Offline changes waiting"
-        } else if !shelf.hasListing || shelf.preparingFailed || count < ids.count {
+        } else if !shelf.hasListing || shelf.preparingFailed || count < total {
             status = attention ? "Offline access incomplete" : "Preparing offline access…"
         } else {
             status = attention ? "Offline · workspace ready" : "Available offline"
@@ -644,7 +658,7 @@ struct Browser: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
                             shelf.offlineProblem
-                                ?? "\(count) of \(ids.count) documents are stored on this device, including comments and media."
+                                ?? "\(count) of \(total) documents are stored on this device, including comments and media."
                         ).lineLimit(3)
                         if queued { Button("Pending changes") { panel = .pending } }
                         Button("Check again") { shelf.refresh() }
@@ -666,6 +680,7 @@ private struct DrawerRow: View {
     let byDate: Bool
     let open: Bool
     let active: Bool
+    let atRoot: Bool
 
     var body: some View {
         HStack(alignment: byDate ? .top : .center, spacing: byDate ? 6 : 4) {
@@ -677,7 +692,8 @@ private struct DrawerRow: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(entry.displayName)
+                    let showParent = !byDate && atRoot && !entry.parent.isEmpty
+                    Text(showParent ? entry.parent + "/" + entry.displayName : entry.displayName)
                         .font(LD.font(14.5, entry.folder || active ? .semibold : .regular))
                         .foregroundStyle(active ? LD.accent : LD.secondary).lineLimit(1)
                     if !entry.folder { Text(entry.suffix).font(LD.font(11)).foregroundStyle(LD.muted).fixedSize() }

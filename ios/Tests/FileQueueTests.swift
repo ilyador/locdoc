@@ -7,6 +7,26 @@ final class FileQueueTests: XCTestCase {
         Entry(.empty(id: id, path: path, state: ""))
     }
 
+    func testInvalidMoveDoesNotBlockLaterChangesAndProjectedFoldersAreValid() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        let original = file("doc", "Note.md")
+        for target in ["Draft", "Draft.pdf", "Missing/Note.md", "Note.md/Other.md"] {
+            do {
+                try await queue.enqueue(kind: "move-file", entry: original, path: target, entries: [original])
+                XCTFail("Accepted invalid move")
+            } catch is SyncFailure {}
+        }
+        let pending = try await queue.hasPending()
+        XCTAssertFalse(pending)
+        try await queue.enqueue(kind: "create-folder", entry: nil, path: "New", entries: [original])
+        let entries = try await queue.project([original])
+        try await queue.enqueue(kind: "move-file", entry: original, path: "New/Draft.MD", entries: entries)
+        let projected = try await queue.project([original])
+        XCTAssertEqual(projected.first?.path, "New/Draft.MD")
+    }
+
     func testReopenMoveDeleteRestoreAndReplacementAtSameName() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

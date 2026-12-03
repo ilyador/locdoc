@@ -7,6 +7,47 @@ mod reading;
 use crate::Bytes;
 use std::ops::Range;
 
+// An undo may remove text added before a peer attached a conversation.
+// Require every old record to survive as the same untouched source items
+// and still parse as a complete record, including any replies.
+pub(super) fn preserved(
+    before: &ropey::Rope,
+    after: &ropey::Rope,
+    edits: &[super::Edit],
+    plain: bool,
+) -> bool {
+    let spans = |rope: &ropey::Rope| {
+        let units = |byte| rope.char_to_utf16_cu(rope.byte_to_char(byte));
+        comment_records::parse(&rope.to_string(), plain)
+            .into_iter()
+            .map(|thread| units(thread.from)..units(thread.to))
+            .collect::<Vec<_>>()
+    };
+    let mut expected = spans(before);
+    if expected.is_empty() {
+        return true;
+    }
+    for edit in edits {
+        let start = edit.start as usize;
+        let end = start + edit.length as usize;
+        let inserted = edit.text.encode_utf16().count();
+        for span in &mut expected {
+            if end <= span.start {
+                span.start = span.start - edit.length as usize + inserted;
+                span.end = span.end - edit.length as usize + inserted;
+            } else if start < span.end {
+                return false;
+            }
+        }
+    }
+    let actual = spans(after);
+    expected.iter().all(|span| {
+        actual
+            .binary_search_by_key(&span.start, |s| s.start)
+            .is_ok_and(|i| actual[i] == *span)
+    })
+}
+
 // Keep exact thread spans for marker identity. A single displayed gap can
 // cover several threads and the blank lines separating them. Match
 // hiddenRanges in src/editor-comments.ts, including Markdown block separators.

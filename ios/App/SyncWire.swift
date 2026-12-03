@@ -50,6 +50,16 @@ struct SyncWire {
         Data(prefix) + encode(UInt64(body.count)) + body
     }
 
+    static func update(_ body: Data, kind: UInt8, pending: Bool) -> Data? {
+        if 2 + encode(UInt64(body.count)).count + body.count <= 6_000_000 {
+            return frame([0, kind], body)
+        }
+        // A clean replica has no unacknowledged operations. Its delete set
+        // alone can exceed the limit even after a fresh bootstrap. Complete
+        // the handshake with an empty update and still pull the server diff.
+        return kind == 1 && !pending ? frame([0, 1], Data([0, 0])) : nil
+    }
+
     static func presence(client: UInt64, clock: UInt64, name: String, anchor: Data?, head: Data?) throws -> Data {
         let name = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(60))
             .trimmingCharacters(in: .whitespacesAndNewlines)

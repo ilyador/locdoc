@@ -10,7 +10,7 @@ The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixb
 
 Open Locdoc once after installation. In the Home Screen widget gallery, search for Locdoc and add **Recent documents**. The large widget follows the active workspace’s **By date** order. Tap a row to open that document. Cached documents open offline. iOS schedules widget refreshes, so the list can lag behind the app.
 
-The app and its WidgetKit extension share recent document metadata through the `group.com.simplicitybinary.locdoc` App Group. The widget needs no account credentials or document bodies.
+The app shares recent titles, dates, sharing indicators and short reading excerpts with the widget through the `group.com.simplicitybinary.locdoc` App Group. Excerpts come from the local copy, including offline edits. The widget needs no account credentials or network requests.
 
 ## Checks in the full repository
 
@@ -20,3 +20,18 @@ The app and its WidgetKit extension share recent document metadata through the `
 - Run `npm run verify` for the shared server and web client. Regenerate the bundled syntax examples with `node --import tsx scripts/ios-syntax.mjs > ios/Resources/SyntaxReference.json` when they change. Regenerate the Ink engine and license with `node scripts/ios-ink.mjs`.
 
 After changing the target or adding files, run `xcodegen generate` inside this directory to refresh the checked-in project.
+
+### Checked Undo and Redo
+
+Only the iOS replica uses the local copy of Yrs 0.28.0 in `Replica/vendor/yrs`.
+The source is the MIT-licensed crates.io release (SHA-256
+`52c70dc8beca8666c77612a96889106ca3cd65318609721f464624ff79685da9`,
+upstream commit `23b7f5693bbf9e7d26340c521ee8647f79bdfba2`). The manifest includes
+runtime dependencies only. The app ships the license in `Resources/YrsLicense.txt`.
+
+Yrs snapshots omit the live links between restored items. Rebuilding from a snapshot
+after rejecting an edit loses history. Here `src/undo.rs` separates target selection
+from application and follows every restored fragment when a peer splits a run. Its `undo/checked.rs` module previews those same targets in one
+transaction for Locdoc's single plain UTF-16 text. The replica can refuse a step
+before either stack moves. When upgrading, recheck the preview against upstream
+item restoration order and run the replica refusal, retry and peer-edit tests.

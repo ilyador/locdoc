@@ -17,6 +17,7 @@ struct Document: Codable, Sendable {
     var diskPending, diskSaving, diskConflict: Bool?
     var collaborationEpoch, mediaToken: String?
     var offlineMedia: [OfflineMedia]?
+    var offlineMutable: Bool?
 
     static func empty(id: String, path: String, state: String) -> Document {
         Document(
@@ -46,6 +47,7 @@ extension Document {
         diskConflict = try values.decodeIfPresent(Bool.self, forKey: .diskConflict)
         collaborationEpoch = try values.decodeIfPresent(String.self, forKey: .collaborationEpoch)
         mediaToken = try values.decodeIfPresent(String.self, forKey: .mediaToken)
+        offlineMutable = try values.decodeIfPresent(Bool.self, forKey: .offlineMutable)
         offlineMedia = try values.decodeIfPresent([OfflineMedia].self, forKey: .offlineMedia)
     }
 
@@ -55,6 +57,10 @@ extension Document {
         copy.state = ""
         return copy
     }
+}
+
+func hasDocumentExtension(_ path: String) -> Bool {
+    ["md", "fountain", "ink", "txt"].contains((path as NSString).pathExtension.lowercased())
 }
 
 func parentFolder(_ path: String) -> String {

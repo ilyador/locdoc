@@ -252,12 +252,45 @@ struct EditorCommand {
     let changes: [TextEdit]
     let selection: NSRange
 
+    // Escape the selected label in place. Replacing it wholesale detaches
+    // every peer cursor and passage anchored to an otherwise unchanged item.
+    static func link(_ range: NSRange, in text: NSString, suffix: String, map: EditorProjection) -> EditorCommand {
+        let label = text.substring(with: range)
+        let selected = map.source(range)
+        var edits = [TextEdit(range: NSRange(location: NSMaxRange(selected), length: 0), text: suffix)]
+        var length = range.length
+        var index = label.utf16.count
+        for unit in label.utf16.reversed() {
+            index -= 1
+            guard [10, 91, 92, 93].contains(unit) else { continue }
+            let newline = unit == 10
+            let at = NSRange(location: range.location + index, length: newline ? 1 : 0)
+            edits.append(TextEdit(range: map.source(at), text: newline ? " " : "\\"))
+            if !newline { length += 1 }
+        }
+        if edits.count == 1 { return wrap(range, in: text, map: map, before: "[", after: suffix) }
+        edits.append(TextEdit(range: NSRange(location: selected.location, length: 0), text: "["))
+        return EditorCommand(changes: edits, selection: NSRange(location: range.location + 1, length: length))
+    }
+
+    private static func trimmed(_ range: NSRange, in text: NSString) -> NSRange? {
+        let first = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [], range: range)
+        guard first.location != NSNotFound else { return nil }
+        let last = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards, range: range)
+        return NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+    }
+
     // Edit only the delimiters. Selected Yrs items (including hidden
     // conversations and collaborators' anchors) keep their identities.
     static func wrap(
         _ range: NSRange, in text: NSString, map: EditorProjection,
         before: String, after: String
     ) -> EditorCommand {
+        var range = range
+        if range.length > 0 && before == after && !before.isEmpty {
+            guard let content = trimmed(range, in: text) else { return EditorCommand(changes: [], selection: range) }
+            range = content
+        }
         let left = before.utf16.count
         let right = after.utf16.count
         let selected = map.source(range)
@@ -280,12 +313,7 @@ struct EditorCommand {
             var changes = [TextEdit]()
             for i in boundaries.indices.dropFirst().reversed() {
                 let run = NSRange(location: boundaries[i - 1], length: boundaries[i] - boundaries[i - 1])
-                let first = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [], range: run)
-                guard first.location != NSNotFound else { continue }
-                let last = text.rangeOfCharacter(
-                    from: .whitespacesAndNewlines.inverted, options: .backwards, range: run)
-                let part = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
-                changes += wrap(part, in: text, map: map, before: before, after: after).changes
+                changes += wrap(run, in: text, map: map, before: before, after: after).changes
             }
             let delta = changes.reduce(0) { $0 + $1.text.utf16.count - $1.range.length }
             return EditorCommand(
@@ -300,6 +328,21 @@ struct EditorCommand {
             guard text.substring(with: a) == before, text.substring(with: b) == after,
                 map.source(outer).length == outer.length
             else { return nil }
+            if before == after && (before == "*" || before == "**") {
+                // One star is italic, two are bold, three combine both.
+                // Count the complete run even if the selection includes
+                // some of its delimiters. Never strip one star from bold.
+                var start = a.location
+                var end = NSMaxRange(b)
+                while start > 0 && text.character(at: start - 1) == 42 { start -= 1 }
+                while end < text.length && text.character(at: end) == 42 { end += 1 }
+                var first = NSMaxRange(a)
+                var last = b.location
+                while first < last && text.character(at: first) == 42 { first += 1 }
+                while last > first && text.character(at: last - 1) == 42 { last -= 1 }
+                let count = min(first - start, end - last)
+                guard first < last, left == 1 ? !count.isMultiple(of: 2) : count >= 2 else { return nil }
+            }
             let changes = [b, a].filter { $0.length > 0 }.map { TextEdit(range: map.source($0), text: "") }
             return EditorCommand(
                 changes: changes, selection: NSRange(location: outer.location, length: outer.length - left - right))

@@ -310,6 +310,16 @@ struct EditorSurface: UIViewRepresentable {
             return true
         }
 
+        // During an optimistic rename a visible Markdown literal may still
+        // be a plain-text record on disk, or vice versa. Keep the usual
+        // incremental path when the two formats agree.
+        private func preservesStoredRecords(_ changes: [TextEdit]) -> Bool {
+            guard controls.projection.hasMarkers, style.plain != session.storedPlain else { return true }
+            let plain = session.storedPlain
+            guard let stored = try? EditorProjection.parse(session.text, plain: plain) else { return false }
+            return stored.records.isEmpty || stored.validated(changes, in: session.text, plain: plain) != nil
+        }
+
         // Observe the actual mutation, including IME, dictation, native Find
         // replacements and undo. shouldChangeTextIn is only a preflight.
         func textStorage(
@@ -340,6 +350,10 @@ struct EditorSurface: UIViewRepresentable {
                 of: "\r", with: "\n")
             guard let changes = projection.replacements(old, text: replacement, in: session.text) else {
                 restore("This selection crosses a conversation. Edit one side at a time.")
+                return
+            }
+            guard preservesStoredRecords(changes) else {
+                restore("This change would alter a conversation in the saved format. Finish the rename first.")
                 return
             }
             // For a split paste the trailing insertion runs first. The
@@ -373,7 +387,7 @@ struct EditorSurface: UIViewRepresentable {
             typingEnd = old.location + replacement.utf16.count
             if changes.count > 1 { session.stopCapturing() }
             guard session.edit(changes) else {
-                restore("Locdoc could not accept this edit. Check the sync status.")
+                restore(session.editProblem ?? "Locdoc could not accept this edit. Check the sync status.")
                 return
             }
             revision = session.revision
@@ -419,7 +433,7 @@ struct EditorSurface: UIViewRepresentable {
         func history(redo: Bool) {
             guard redo ? canRedo : canUndo else { return }
             do {
-                if redo { try session.redo() } else { try session.undo() }
+                if redo { try session.redo(plain: style.plain) } else { try session.undo(plain: style.plain) }
                 if let view { view.scrollRangeToVisible(view.selectedRange) }
             } catch { controls.problem = error.localizedDescription }
         }
@@ -427,7 +441,7 @@ struct EditorSurface: UIViewRepresentable {
         func submit(_ command: EditorCommand) {
             guard let view, session.editable, !blocked, revision == session.revision else { return }
             guard !command.changes.isEmpty else { return }
-            guard
+            guard preservesStoredRecords(command.changes),
                 controls.projection.records.isEmpty
                     || controls.projection.validated(command.changes, in: session.text, plain: style.plain) != nil
             else {
@@ -437,7 +451,7 @@ struct EditorSurface: UIViewRepresentable {
             session.stopCapturing()
             defer { session.stopCapturing() }
             guard session.edit(command.changes) else {
-                controls.problem = "Locdoc could not apply this change."
+                controls.problem = session.editProblem ?? "Locdoc could not apply this change."
                 return
             }
             remote(command.changes)

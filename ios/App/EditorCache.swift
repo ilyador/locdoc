@@ -49,6 +49,8 @@ actor CommentJournal {
         if !items.contains(where: { $0.id == id }) {
             items.append(Command(id: id, document: document, thread: thread, body: body))
             try save(items, directory)
+            // Older reads did not ask whether this request was accepted.
+            reads[cache(directory, document), default: 0] += 1
         }
         // Anchors must reach the server after the text they refer to.
         let dirty = try await SyncSession.pendingIDs(directory: directory)
@@ -143,7 +145,8 @@ actor CommentJournal {
         let generation = reads[url]
         var rows: [Object]
         do {
-            let data = try await api.data("/api/docs/\(id)/comments")
+            let head = try pending(directory).first { $0.document == id }
+            let data = try await api.comments(id, pending: head?.id)
             if reads[url] == generation {
                 let previous = (try? stored(url)) ?? []
                 rows = try Self.retainingLocalIDs(in: data, previous: previous)
@@ -159,6 +162,14 @@ actor CommentJournal {
             rows = try stored(url)
         }
         for command in try pending(directory) where command.document == id {
+            // The server may have committed the first queued item before
+            // its response was lost. Keep the outbox until normal replay.
+            if let index = rows.firstIndex(where: {
+                ($0["confirmedRequest"] as? String).flatMap(UUID.init(uuidString:)) == command.id
+            }) {
+                if command.thread.isEmpty { rows[index]["localID"] = "local-" + command.id.uuidString }
+                continue
+            }
             var change = try object(command.body)
             if command.thread.isEmpty {
                 change["id"] = "local-" + command.id.uuidString

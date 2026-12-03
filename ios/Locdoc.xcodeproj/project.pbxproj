@@ -20,6 +20,7 @@
 		18EF6CB4B0ECF75B7D7D05C1 /* miriam-libre-hebrew-400-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4540D5813CFF9859583F8CCF /* miriam-libre-hebrew-400-normal.woff2 */; };
 		265ADFEE3A48375CD3C888A4 /* font-catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 71CE6E49B4B04C63D60949B8 /* font-catalog.json */; };
 		275A54DF9F8DD416316C27E2 /* DocumentOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C41129739AC631733BD6013 /* DocumentOptions.swift */; };
+		29CDC32F653C2065823DE28C /* YrsLicense.txt in Resources */ = {isa = PBXBuildFile; fileRef = 322D1B940A162B4F041550F9 /* YrsLicense.txt */; };
 		2D6B5A9BD4958E6FA144F521 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D142C126EC984F22150A81A /* Workspace.swift */; };
 		309599702BC9AA97638273CD /* InkLicense.txt in Resources */ = {isa = PBXBuildFile; fileRef = B5F28D77DEF9787582D98069 /* InkLicense.txt */; };
 		33F2EE54958ED5E1AA67CE48 /* JetBrainsMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6C6E6863DCF7998A0591A6E8 /* JetBrainsMono-Bold.ttf */; };
@@ -174,6 +175,7 @@
 		274FB83FE2312C83DCDE76B9 /* HistoryDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryDiff.swift; sourceTree = "<group>"; };
 		2C9BA037DE169D92EEB88E90 /* Lora-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Lora-Regular.ttf"; sourceTree = "<group>"; };
 		2ED39D746A845FFF491669DA /* InkRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkRuntime.swift; sourceTree = "<group>"; };
+		322D1B940A162B4F041550F9 /* YrsLicense.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = YrsLicense.txt; sourceTree = "<group>"; };
 		35185D43F6822742B3BAB29A /* EditorProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorProjectionTests.swift; sourceTree = "<group>"; };
 		36204A26C842155641B79DEA /* frank-ruhl-libre-hebrew-700-normal.woff2 */ = {isa = PBXFileReference; path = "frank-ruhl-libre-hebrew-700-normal.woff2"; sourceTree = "<group>"; };
 		3746880EAF48AA8EF690277C /* cousine-hebrew-400-normal.woff2 */ = {isa = PBXFileReference; path = "cousine-hebrew-400-normal.woff2"; sourceTree = "<group>"; };
@@ -327,6 +329,7 @@
 				5E75B6E6BFA66F3F46CEA39F /* miriam-libre-LICENSE.txt */,
 				F63B4741D4F3B10938F00CC8 /* phosphor-LICENSE.txt */,
 				0AB960F29924228E4DE8EAFC /* SyntaxReference.json */,
+				322D1B940A162B4F041550F9 /* YrsLicense.txt */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -573,6 +576,7 @@
 				B07CD0B1B0BDBD1B18444778 /* JetBrainsMono-Regular.ttf in Resources */,
 				58689FE9EDCE69DC4731B828 /* Lora-Regular.ttf in Resources */,
 				7A0E56F7C77DC3746124F788 /* SyntaxReference.json in Resources */,
+				29CDC32F653C2065823DE28C /* YrsLicense.txt in Resources */,
 				1187F1B6158D5EBB8E2B0A79 /* bebas-neue-LICENSE.txt in Resources */,
 				8A602743223094B070C0CCD8 /* cascadia-mono-LICENSE.txt in Resources */,
 				5E23DC0DA7B1EBA4E9BBAC92 /* courier-prime-LICENSE.txt in Resources */,

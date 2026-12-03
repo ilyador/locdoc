@@ -5,6 +5,93 @@ import XCTest
 final class EditorProjectionTests: XCTestCase {
     private let record = "[[comment(Sam): Hello]]"
 
+    func testItalicAndBoldToggleIndependentlyAndExcludeSelectionWhitespace() throws {
+        let replica = try Replica()
+        _ = try replica.edit(TextEdit(range: NSRange(), text: " word \n"))
+        var selection = NSRange(location: 0, length: 7)
+        for (delimiter, expected, bold, italic) in [
+            ("**", " **word** \n", true, false), ("*", " ***word*** \n", true, true),
+            ("**", " *word* \n", false, true), ("*", " word \n", false, false),
+        ] {
+            let command = EditorCommand.wrap(
+                selection, in: try replica.text() as NSString, map: EditorProjection(),
+                before: delimiter, after: delimiter)
+            _ = try replica.edit(command.changes)
+            let actual = try replica.text()
+            XCTAssertEqual(actual, expected)
+            selection = command.selection
+            XCTAssertEqual((actual as NSString).substring(with: selection), "word")
+            let kinds = try EditorMark.parse(actual).map(\.kind)
+            XCTAssertEqual(kinds.contains(.bold), bold)
+            XCTAssertEqual(kinds.contains(.italic), italic)
+        }
+    }
+
+    func testLinkEscapesPreservePeerPassageAndUndoAsOneChange() throws {
+        let original = "🍊 [word]\nend\\"
+        let writer = try Replica()
+        let peer = try Replica()
+        try writer.replay(peer.edit(TextEdit(range: NSRange(), text: original)))
+        let anchor = try peer.selection((original as NSString).range(of: "word"))
+        let command = EditorCommand.link(
+            NSRange(location: 0, length: original.utf16.count), in: original as NSString, suffix: "](<a.md>)",
+            map: EditorProjection())
+        try peer.replay(writer.edit(command.changes))
+        XCTAssertEqual(try peer.text(), "[🍊 \\[word\\] end\\\\](<a.md>)")
+        XCTAssertEqual(try EditorMark.parse(peer.text()).first?.kind, .link)
+        XCTAssertEqual(peer.resolve(anchor.0), 6)
+        XCTAssertEqual(peer.resolve(anchor.1), 10)
+        try peer.replay(writer.navigate(redo: false).0)
+        XCTAssertEqual(try peer.text(), original)
+        XCTAssertEqual(peer.resolve(anchor.0), 4)
+        XCTAssertEqual(peer.resolve(anchor.1), 8)
+    }
+
+    func testPresenceMatchesVisibleSelectionAndCaretAfterBoundaryInsert() throws {
+        let writer = try Replica()
+        let peer = try Replica()
+        try peer.replay(writer.edit(TextEdit(range: NSRange(), text: "word end")))
+        let range = NSRange(location: 0, length: 4)
+        let selected = try writer.selection(range)
+        let caret = try writer.selection(NSRange(location: 4, length: 0))
+        let edit = TextEdit(range: NSRange(location: 4, length: 0), text: "new")
+        try writer.replay(peer.edit(edit))
+        let moved = EditorProjection.moved(range, by: edit)
+        XCTAssertEqual(peer.resolve(selected.0), moved.location)
+        XCTAssertEqual(peer.resolve(selected.1), NSMaxRange(moved))
+        XCTAssertEqual(peer.resolve(caret.0), 7)
+        XCTAssertEqual(peer.resolve(caret.1), 7)
+    }
+
+    func testQueuedRenameChecksTheOtherGrammarOnlyWhileItDiffers() throws {
+        let literal = "`" + record + "`"
+        for pending in [true, false] {
+            let writer = try Replica()
+            _ = try writer.edit(TextEdit(range: NSRange(), text: literal))
+            if pending {
+                XCTAssertThrowsError(try writer.navigate(redo: false, plain: false, both: true))
+                XCTAssertEqual(try writer.text(), literal)
+            } else {
+                _ = try writer.navigate(redo: false, plain: false)
+                XCTAssertEqual(try writer.text(), "")
+            }
+        }
+    }
+
+    func testRejectedUndoKeepsHistoryAndPeerRecord() throws {
+        let writer = try Replica()
+        let peer = try Replica()
+        try writer.replay(peer.edit(TextEdit(range: NSRange(), text: "A\\")))
+        try peer.replay(writer.edit(TextEdit(range: NSRange(location: 2, length: 0), text: "X")))
+        try writer.replay(peer.edit(TextEdit(range: NSRange(location: 3, length: 0), text: record)))
+        XCTAssertThrowsError(try writer.navigate(redo: false, plain: true)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("conversation"))
+        }
+        XCTAssertTrue(writer.canUndo)
+        XCTAssertFalse(writer.canRedo)
+        XCTAssertEqual(try writer.text(), try peer.text())
+    }
+
     func testMarkerLookupAtGapEdgesAfterTyping() throws {
         let text = "Text" + record + "\n\n" + record + "\nTail" + record
         var map = try EditorProjection.parse(text, plain: true)

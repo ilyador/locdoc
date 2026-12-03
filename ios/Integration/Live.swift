@@ -64,7 +64,42 @@ struct Live {
         try await SyncSession.replay(id: id, api: online, directory: phone)
         let created: Document = try await online.get(path)
         try require(created.content == "🍊", "Replayed creation lost its first edit")
+        let visible = try await SyncSession.localDocuments(directory: phone)
+        try require(visible.contains { $0.id == id }, "Confirmed file vanished before the listing was saved")
         print("Offline creation and journal replay passed.")
+
+        // A peer attached a conversation after X. Undoing X would escape
+        // its opening delimiter. The refusal must never reach the server.
+        let probe = try await SyncSession.create(path: "Undo.txt", directory: phone)
+        let editor = SyncSession(id: probe.id, api: online, directory: phone)
+        let worker = Task { await editor.run() }
+        defer { worker.cancel() }
+        try await until("Undo connection", editor) { editor.editable && editor.canPrepareOffline }
+        try insert(editor, 0, "A\\")
+        editor.stopCapturing()
+        try insert(editor, 2, "X")
+        try await until("Original text", editor) { editor.canPrepareOffline }
+        let comments = "/api/docs/\(probe.id)/comments"
+        let note = try JSONEncoder().encode(["name": "Sam", "body": "Hello", "requestId": UUID().uuidString])
+        _ = try await online.data(comments, method: "POST", body: note)
+        try await until("Incoming conversation", editor) { editor.text.contains("[[comment") }
+        let before = editor.text
+        do {
+            try editor.undo()
+            throw URLError(.badServerResponse)
+        } catch  where error.localizedDescription.contains("conversation") {}
+        try require(editor.text == before, "Unsafe undo changed the local document")
+        try require(editor.canUndo, "Refusal discarded undo history")
+        try insert(editor, 0, "Next ")
+        try await until("Edit after refused undo", editor) { editor.canPrepareOffline }
+        let saved: Document = try await online.get("/api/docs/\(probe.id)")
+        let listing = try JSONSerialization.jsonObject(with: await online.data(comments)) as? [String: Any]
+        try require(
+            saved.content == "Next " + before && (listing?["comments"] as? [Any])?.count == 1,
+            "Undo lost the conversation or broke the next sync")
+        worker.cancel()
+        await worker.value
+        print("Collaborator conversation survived refused undo and subsequent sync.")
 
         guard let url = try await share("edit"), let token = try Address(url).token else {
             throw SyncFailure("Missing edit link")
@@ -219,12 +254,15 @@ struct Live {
             } catch let error as APIError where [400, 409].contains(error.status) {}
         }
         try await refused()
+        var renamed = parent
+        renamed.path = "Renamed"
         try await queue.enqueue(
-            kind: "move-file", entry: Entry(local), path: "Renamed/Next.md", entries: [Entry(local)])
+            kind: "move-file", entry: Entry(local), path: "Renamed/Next.md", entries: [renamed, Entry(local)])
         try await refused()
         var second = Entry(local)
         second.path = "Renamed/Next.md"
-        try await queue.enqueue(kind: "move-file", entry: second, path: "Renamed/Recovered.md", entries: [second])
+        try await queue.enqueue(
+            kind: "move-file", entry: second, path: "Renamed/Recovered.md", entries: [renamed, second])
         try await SyncSession.replay(id: local.id, api: api, directory: directory)
         let recovered: Document = try await api.get("/api/docs/\(local.id)")
         let original: Document = try await api.get("/api/docs/\(child.id)")
@@ -255,7 +293,8 @@ struct Live {
             let id = scene.id
         else { throw SyncFailure("Missing scene") }
         try await queue.enqueue(kind: "create-folder", entry: nil, path: "Drafts", entries: base)
-        try await queue.enqueue(kind: "move-file", entry: scene, path: "Drafts/Revised.fountain", entries: base)
+        try await queue.enqueue(
+            kind: "move-file", entry: scene, path: "Drafts/Revised.fountain", entries: try await queue.project(base))
         let moved = try await queue.project(base)
         let folder = moved.first { $0.path == "Drafts" }
         try await queue.enqueue(kind: "move-folder", entry: folder, path: "Final", entries: moved)
@@ -283,6 +322,12 @@ struct Live {
         let body = try JSONEncoder().encode(["name": "Phone", "body": "Review", "requestId": UUID().uuidString])
         let sent = try await cache.comment(api: offline, id: id, thread: "", body: body)
         try require(!sent, "Offline comment was marked sent")
+        // Simulate a successful POST whose response never reached the outbox.
+        _ = try await owner.data("/api/docs/\(id)/comments", method: "POST", body: body)
+        let uncertain = try await cache.comments(api: owner, id: id)
+        let visible = try JSONSerialization.jsonObject(with: uncertain) as? [String: Any]
+        let roots = visible?["comments"] as? [[String: Any]]
+        try require(roots?.count == 1 && roots?.first?["localID"] != nil, "Duplicate or detached pending root")
         try await CommentJournal.shared.replay(owner, directory, waiting: [])
         let data = try await cache.comments(api: owner, id: id)
         struct Comments: Decodable {
@@ -314,6 +359,41 @@ struct Live {
         try require(current.comments.first?.resolved == false, "Replay overwrote the later reopen")
         try require(try await CommentJournal.shared.pending(directory).isEmpty, "Resolution was not acknowledged")
         print("Lost resolution response and intervening reopen passed.")
+        let metadata: Document = try await owner.get("/api/docs/\(id)/offline")
+        try require(
+            metadata.offlineMutable == true && metadata.offlineMedia?.isEmpty == true,
+            "A media-free conversation needs periodic offline refresh")
+        let version = OfflineVersion(Entry(metadata))
+        let copy = OfflineCopy(file: version, media: [], mutable: metadata.offlineMutable)
+        try require(copy.needsCheck(at: copy.checked.addingTimeInterval(61)), "Resolution refresh skipped")
+        _ = try await owner.data(endpoint, method: "PATCH", body: Data(#"{"resolved":true}"#.utf8))
+        _ = try await CommentJournal.shared.read(owner, directory, id, requireFresh: true)
+        let refreshed = try await cache.comments(api: offline, id: id)
+        try require(
+            try JSONDecoder().decode(Comments.self, from: refreshed).comments.first?.resolved == true,
+            "Offline cache missed another client's resolution")
+        _ = try await owner.data(endpoint, method: "PATCH", body: Data(#"{"resolved":false}"#.utf8))
+        let reply = try JSONEncoder().encode([
+            "name": "Phone", "body": "Same", "requestId": UUID().uuidString.lowercased(),
+        ])
+        _ = try await cache.comment(api: offline, id: id, thread: thread, body: reply)
+        _ = try await owner.data(endpoint, method: "PATCH", body: reply)
+        func replyCount(_ data: Data) throws -> Int? {
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let rows = object?["comments"] as? [[String: Any]]
+            return (rows?.first?["replies"] as? [Any])?.count
+        }
+        try require(
+            try replyCount(await cache.comments(api: owner, id: id)) == 1, "Duplicate reply after lost response")
+        try require(
+            try replyCount(await cache.comments(api: offline, id: id)) == 1, "Duplicate reply after offline reopen")
+        try await CommentJournal.shared.replay(owner, directory, waiting: [])
+        let distinct = try JSONEncoder().encode(["name": "Phone", "body": "Same", "requestId": UUID().uuidString])
+        _ = try await cache.comment(api: offline, id: id, thread: thread, body: distinct)
+        try require(
+            try replyCount(await cache.comments(api: owner, id: id)) == 2, "Distinct identical replies were merged")
+        try await CommentJournal.shared.replay(owner, directory, waiting: [])
+        print("Offline discussion refresh and lost root/reply responses passed.")
     }
 
     static func attachment(_ owner: API, offline: API, directory: URL) async throws {

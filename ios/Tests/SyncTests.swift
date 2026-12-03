@@ -31,6 +31,32 @@ final class SyncTests: XCTestCase {
         XCTAssertNil(checkpoint.accept(stale))
     }
 
+    func testOnlyCleanHandshakeCanOmitOversizedHistory() throws {
+        let limit = Data(repeating: 0, count: 6_000_000 - 6)
+        XCTAssertEqual(SyncWire.update(limit, kind: 1, pending: true)?.count, 6_000_000)
+        let oversized = limit + Data([0])
+        XCTAssertNil(SyncWire.update(oversized, kind: 1, pending: true))
+        XCTAssertNil(SyncWire.update(oversized, kind: 2, pending: true))
+        XCTAssertEqual(SyncWire.update(oversized, kind: 1, pending: false), Data([0, 1, 2, 0, 0]))
+    }
+
+    func testPartialListingChecksOneMissingCreationAtATimeAndRequiresPositiveRemoval() {
+        var checks = CreationChecks()
+        let now = ContinuousClock.now
+        let missing: Set<String> = ["first", "second"]
+        let first = checks.probe(missing, now: now)
+        let second = checks.probe(missing, now: now + .seconds(8))
+        XCTAssertNotNil(first)
+        XCTAssertNotNil(second)
+        XCTAssertNotEqual(first, second)
+        XCTAssertNil(checks.probe(missing, now: now + .seconds(59)))
+        XCTAssertEqual(checks.probe(missing, now: now + .seconds(60)), first)
+        XCTAssertFalse(CreationChecks.removed(URLError(.timedOut)))
+        XCTAssertFalse(CreationChecks.removed(APIError(status: 404, message: "Not Found")))
+        XCTAssertFalse(CreationChecks.removed(APIError(status: 403, message: "Document not found.")))
+        XCTAssertTrue(CreationChecks.removed(APIError(status: 404, message: "Document not found.")))
+    }
+
     func testPresenceTracksUnicodeEditAndDisconnect() throws {
         let replica = try Replica()
         _ = try replica.edit(TextEdit(range: NSRange(location: 0, length: 0), text: "a🙂b"))
@@ -91,6 +117,64 @@ final class SyncTests: XCTestCase {
         let reopened = try await SyncStore(directory: directory).load(document.id)
         XCTAssertEqual(reopened?.creation, initial?.creation)
         XCTAssertEqual(reopened?.rejection, "Review this draft")
+    }
+
+    @MainActor
+    func testConfirmedCreationSurvivesRelaunchUntilItsListingIsSaved() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SyncStore(directory: directory)
+        let first = try await SyncSession.create(path: "First.md", directory: directory)
+        let second = try await SyncSession.create(path: "Second.md", directory: directory)
+        store.submit(.metadata(first, created: true), id: first.id) { XCTAssertNil($0) }
+        let beforeRequest = try await store.confirmedCreations()
+        XCTAssertEqual(beforeRequest, [first.id])
+        // A second confirmation overtakes the listing. A background download
+        // can also replace the first snapshot before that listing is saved.
+        store.submit(.metadata(second, created: true), id: second.id) { XCTAssertNil($0) }
+        try await store.cache(first)
+        let reopened = SyncStore(directory: directory)
+        let pending = try await reopened.pendingIDs()
+        XCTAssertTrue(pending.isEmpty)
+        let visible = try await reopened.localDocuments(uploads: [])
+        XCTAssertEqual(Set(visible.map(\.id)), [first.id, second.id])
+        try await Listing(entries: [Entry(first)]).write(to: directory)
+        try await reopened.reconciledCreations(beforeRequest)
+        let remaining = try await reopened.localDocuments(uploads: [])
+        XCTAssertEqual(remaining.map(\.id), [second.id])
+        let listing = try await Listing.read(from: directory)
+        XCTAssertEqual(listing.entries.first?.id, first.id)
+    }
+
+    @MainActor
+    func testOversizedReconnectPreservesDraftAndOffersRecoveryAcrossRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SyncStore(directory: directory)
+        let doc = Document.empty(id: "a", path: "test.md", state: try Replica().snapshot().base64EncodedString())
+        try await store.cache(doc)
+        // Two individually valid edits form a legacy draft whose combined
+        // diff exceeds the socket limit, including the CRDT framing.
+        for revision in ["first", "second"] {
+            let update = try Replica().edit(
+                TextEdit(range: NSRange(location: 0, length: 0), text: String(repeating: "x", count: 3_000_000)))
+            store.submit(.append(update, revision: revision), id: doc.id) { XCTAssertNil($0) }
+        }
+        let api = API(origin: URL(string: "http://127.0.0.1:0")!, token: nil)
+        let session = SyncSession(id: doc.id, api: api, directory: directory)
+        let open = Task { await session.run() }
+        defer { open.cancel() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !session.editable && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(session.editable)
+        XCTAssertNil(session.recoveryDraft)
+        try session.reply(to: Replica().vector())
+        XCTAssertNotNil(session.recoveryDraft)
+        XCTAssertFalse(session.editable)
+        let saved = try await SyncStore(directory: directory).load(doc.id)
+        XCTAssertEqual(saved?.revision, "second")
+        XCTAssertEqual(saved?.text.utf8.count, 6_000_000)
+        XCTAssertTrue(saved?.rejection?.contains("too large") == true)
     }
 
     @MainActor

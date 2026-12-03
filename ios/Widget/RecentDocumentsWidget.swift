@@ -18,10 +18,20 @@ private struct RecentProvider: TimelineProvider {
             ("Reading list", "Reading list.md", 2880),
             ("First draft", "Writing/First draft.md", 4320),
         ]
-        let documents = samples.map { title, path, minutes in
-            WidgetDocument(
+        let excerpts = [
+            "We reached the coast just before sunrise. The last fishing boats were already leaving the harbour.",
+            "A strip of light moves slowly across the floor as the door opens.",
+            "What changed after the first rehearsal? Which scenes surprised you?",
+            "Check the courtyard light before lunch and bring the longer lens.",
+            "By the time Mara reaches the station, the platform is empty.",
+            "Notes on the opening chapter.", "The train leaves at six.",
+        ]
+        let documents = zip(samples, excerpts).map { sample, excerpt in
+            let (title, path, minutes) = sample
+            return WidgetDocument(
                 id: UUID().uuidString, title: title, path: path,
-                modified: Int64(now.timeIntervalSince1970) - Int64(minutes * 60), shared: minutes == 31)
+                modified: Int64(now.timeIntervalSince1970) - Int64(minutes * 60), shared: minutes == 31,
+                preview: excerpt)
         }
         return RecentEntry(date: now, snapshot: WidgetSnapshot(workspace: UUID(), documents: documents))
     }
