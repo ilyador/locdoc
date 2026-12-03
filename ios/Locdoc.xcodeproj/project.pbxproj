@@ -1,0 +1,1007 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		008181E0F4D6B8FA6010B97C /* EditorStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A83E78D1CB44902E1187236 /* EditorStyle.swift */; };
+		01B441837A8473A286BC57F4 /* IBMPlexSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B3B41FD6FA8CCCE2528A5AFD /* IBMPlexSans-SemiBold.ttf */; };
+		0781FE280A0A6A816C7B9B0B /* BebasNeue-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A07ECFDA4B372776D5990024 /* BebasNeue-Regular.ttf */; };
+		078CF5B3AD75F88287D9A16D /* IBMPlexSans-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 683F63FA1AB9893D44BE678B /* IBMPlexSans-Medium.ttf */; };
+		08C01FF0A989D9C200C184CD /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DB753586D53ADBDAEDEA900 /* API.swift */; };
+		0B04819B59E2D5E33399E5AF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FD85B77C234565FD3BAE609E /* Assets.xcassets */; };
+		1187F1B6158D5EBB8E2B0A79 /* bebas-neue-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6EB8C96231775D483768040D /* bebas-neue-LICENSE.txt */; };
+		1727E4F0B69478495C088942 /* EditorFountain.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFE98EE3917C632AD73C34D1 /* EditorFountain.swift */; };
+		184ED5E65C84D2FAE4CF80CF /* FontLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 152747DC76CE0830CD5F1894 /* FontLibraryTests.swift */; };
+		188392CEDEA0C5585D5EE56E /* IBMPlexSansHebrew-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 141CCB495851070FFBEAD8D8 /* IBMPlexSansHebrew-Regular.ttf */; };
+		18EF6CB4B0ECF75B7D7D05C1 /* miriam-libre-hebrew-400-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4540D5813CFF9859583F8CCF /* miriam-libre-hebrew-400-normal.woff2 */; };
+		265ADFEE3A48375CD3C888A4 /* font-catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 71CE6E49B4B04C63D60949B8 /* font-catalog.json */; };
+		275A54DF9F8DD416316C27E2 /* DocumentOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C41129739AC631733BD6013 /* DocumentOptions.swift */; };
+		2D6B5A9BD4958E6FA144F521 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D142C126EC984F22150A81A /* Workspace.swift */; };
+		309599702BC9AA97638273CD /* InkLicense.txt in Resources */ = {isa = PBXBuildFile; fileRef = B5F28D77DEF9787582D98069 /* InkLicense.txt */; };
+		33F2EE54958ED5E1AA67CE48 /* JetBrainsMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6C6E6863DCF7998A0591A6E8 /* JetBrainsMono-Bold.ttf */; };
+		3492CDE307D10E4ABA8E8904 /* frank-ruhl-libre-hebrew-400-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 0AAF98C823361BE4B06B7BEF /* frank-ruhl-libre-hebrew-400-normal.woff2 */; };
+		3494759B4BC7BDB13B60B8DA /* cousine-hebrew-400-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 3746880EAF48AA8EF690277C /* cousine-hebrew-400-normal.woff2 */; };
+		391728C9A5FF31B73A7E1C6D /* DocumentScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2176C38881CABEB6E11FD3C /* DocumentScreen.swift */; };
+		392F1FA7285749F2CAE00B70 /* frank-ruhl-libre-hebrew-700-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 36204A26C842155641B79DEA /* frank-ruhl-libre-hebrew-700-normal.woff2 */; };
+		39BDCA8CD1F2A5ED85A8B9D7 /* SyncSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462834CEBEA3C1EAC4FD3FD8 /* SyncSession.swift */; };
+		3A9FC75F0DBF4A324832CDCB /* miriam-libre-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5E75B6E6BFA66F3F46CEA39F /* miriam-libre-LICENSE.txt */; };
+		3CE9E132F8042A8B8ED90B34 /* EditorMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E834B6D1A5965E674B778C0 /* EditorMedia.swift */; };
+		3F7BEAC45670E55FE1D11E3C /* EditorInkPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E27CC527E6C78C28E45C232 /* EditorInkPlayer.swift */; };
+		4131F02E3B48AA22046E7AC9 /* LocdocApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3F9C3FEC641DBC2DFF4A08 /* LocdocApp.swift */; };
+		415441B1A0C95319A4C065EA /* EditorComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA06B6F807A0FCB4F03D9A45 /* EditorComments.swift */; };
+		4251D85081BEB3A28ADE86B5 /* LDDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C94332A6EEE5647574B87537 /* LDDialog.swift */; };
+		47CA62B3E42A3D00BE7D2026 /* RecentDocumentsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43D1E6BA93A1173495998CB /* RecentDocumentsWidget.swift */; };
+		48404BE6C1ABE52292BAE0FA /* RecentDocumentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410629B05BA06E092F5E7509 /* RecentDocumentsView.swift */; };
+		4CAF2F4C3EFA9CE8ADE31D39 /* cousine-hebrew-700-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 82C56587502DD1C16D7778B3 /* cousine-hebrew-700-normal.woff2 */; };
+		4ED42545D7F840125EBD7F6A /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA23E74A20D2340FFCA94A4 /* Files.swift */; };
+		508D04ADEECCA5CF21B11C1D /* EditorReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F837467427CDE70FA623A4 /* EditorReading.swift */; };
+		50BD78A3EAF95879099F78E5 /* SyntaxHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E612BA095A6ED06521F8E636 /* SyntaxHelp.swift */; };
+		54A647D6C7A11037F2584AF6 /* BebasNeue-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A07ECFDA4B372776D5990024 /* BebasNeue-Regular.ttf */; };
+		54B3E6C798A355E2FD292C52 /* CourierPrime-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0426DF03D038CBF5AB0AA70D /* CourierPrime-BoldItalic.ttf */; };
+		550C66C8DC2404FBA0E3347B /* miriam-libre-hebrew-700-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 8617B4ECDB1CAC6E011B688C /* miriam-libre-hebrew-700-normal.woff2 */; };
+		58689FE9EDCE69DC4731B828 /* Lora-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2C9BA037DE169D92EEB88E90 /* Lora-Regular.ttf */; };
+		586E0DEF6A238EC66BA2D9BA /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4102B23281B57371CD81F151 /* WidgetTests.swift */; };
+		59221FFAA15CA622A05E4B81 /* RecentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A4BFA18E3654DD97B64F22 /* RecentWidget.swift */; };
+		5A2BD7B3C116E0023A01847C /* HistoryDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 274FB83FE2312C83DCDE76B9 /* HistoryDiff.swift */; };
+		5CBED35E8B09A7333C669449 /* EditorCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCE8818101F36DB71852B4B1 /* EditorCache.swift */; };
+		5E23DC0DA7B1EBA4E9BBAC92 /* courier-prime-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1B7A800CE5DD1AF18D1BDD2E /* courier-prime-LICENSE.txt */; };
+		5EC20F1450A3F5D7D8701B1D /* SyncWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E9DB96D8A5DBA2378687D1 /* SyncWire.swift */; };
+		60B07BADC5D9536B4E8820D5 /* CascadiaMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E7E9054EEAEE17B847230368 /* CascadiaMono-Regular.ttf */; };
+		629D2DB41E66D43F940CC83F /* ScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06BA34EF78374943E34C13E7 /* ScreenTests.swift */; };
+		637C7C6574533AC64F74649F /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A640409F80B2FD25C7B5E9 /* History.swift */; };
+		64720165D0F9D33D6AE93AD5 /* EditorFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466BA49824282287533669C7 /* EditorFonts.swift */; };
+		66755D1942317A4FDA2F5253 /* ReplicaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8DB770B7238B8C2632F8A6B /* ReplicaTests.swift */; };
+		68B3B1DD973F4F46957E26A9 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68CD4940412557500FA8B3C /* WorkspaceTests.swift */; };
+		6ACC5F60250C4C0530871A27 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C969905D3C6B992359C9FF97 /* WidgetSnapshot.swift */; };
+		6B305AD33083F5C38ED0A977 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E8D293145DA0C0F8CF341D /* Brand.swift */; };
+		6F2CF94249FEA3080E8FB7D9 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FBD3D4BB3CB97028440C998 /* Design.swift */; };
+		71544C924DA6424DEDE90A0E /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BE021224EFA5D1664B63EC6 /* MediaCache.swift */; };
+		726BB146AED8049449488773 /* RecentAge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50BAB68F1ECFFB384760318 /* RecentAge.swift */; };
+		72BEE0AA9D291FFA2FC41677 /* CourierPrime-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0561546F253BF59D158A8D59 /* CourierPrime-Italic.ttf */; };
+		74880B5E82734AE089F87875 /* InkProject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF8A9D650563E7DBE27D847 /* InkProject.swift */; };
+		78F5D5C477787F10DAB192A7 /* ibm-plex-sans-hebrew-hebrew-700-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = C1077AC5B090786F772C6DE2 /* ibm-plex-sans-hebrew-hebrew-700-normal.woff2 */; };
+		7A0E56F7C77DC3746124F788 /* SyntaxReference.json in Resources */ = {isa = PBXBuildFile; fileRef = 0AB960F29924228E4DE8EAFC /* SyntaxReference.json */; };
+		7B6AD1ED137B272013D54228 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E8D293145DA0C0F8CF341D /* Brand.swift */; };
+		7DB6B5C03B0DA4F5118BE2FB /* FileQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 731A7FD74CCB3996B6157AAC /* FileQueueTests.swift */; };
+		7DCC395B74401C373B2C3900 /* DrawerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A602D9B9834EB68C53FFB2C4 /* DrawerTests.swift */; };
+		80A347CB530BA57E35D5EF4B /* DMSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BF76EA4CA5AC2F2636648B6F /* DMSans-Regular.ttf */; };
+		83C784455A3BB92342600E48 /* RecentAge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50BAB68F1ECFFB384760318 /* RecentAge.swift */; };
+		860795A16073DB4619AA59E5 /* Sharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C9CDB3A2FC44B1570541AC1 /* Sharing.swift */; };
+		8863208C552E76937D7146D3 /* EditorProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C95DE3938CAD4939485CD84 /* EditorProjection.swift */; };
+		8A602743223094B070C0CCD8 /* cascadia-mono-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8ADA1F687D2CE17D4CFAF54D /* cascadia-mono-LICENSE.txt */; };
+		8CB6783C1633FD74186CBAD4 /* FileQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF721EC18030EE6F79675829 /* FileQueue.swift */; };
+		8E33913C0D29C0F61CEA2214 /* CourierPrime-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 89FFC3E57F91EAE14EBD09AF /* CourierPrime-Bold.ttf */; };
+		8F7A9F7CBA3EEAA4D4E91FED /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D3D33B7D1D4785DC18BF62 /* Models.swift */; };
+		92045B50A41C89558EE2A041 /* EditorProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35185D43F6822742B3BAB29A /* EditorProjectionTests.swift */; };
+		92D55471149D16052D53054F /* IBMPlexSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8C866A4269B0FE23891D5927 /* IBMPlexSans-Regular.ttf */; };
+		936AEEFDB58DEE1E6888286B /* EditorLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = C888F3EBB06E6781D08CB4AB /* EditorLinks.swift */; };
+		9BD29DB2CF911CB228627416 /* EditorAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = C46F689B5099873C2DD8657F /* EditorAppearance.swift */; };
+		A21000E23634529786188687 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C969905D3C6B992359C9FF97 /* WidgetSnapshot.swift */; };
+		A5A07DD92EF81C434F4A6B9B /* EditorSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC68170DEBCAF09F68BA761 /* EditorSurface.swift */; };
+		AB13F6CF8B9529EEFDCC442E /* JetBrainsMono-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F21F778A65B0B5097693577D /* JetBrainsMono-BoldItalic.ttf */; };
+		ACC2F32CF89719E48E5FD844 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3107254A4235CBB79DE48F4 /* HistoryTests.swift */; };
+		AF02098DA8F2E518016C5122 /* phosphor-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = F63B4741D4F3B10938F00CC8 /* phosphor-LICENSE.txt */; };
+		B07CD0B1B0BDBD1B18444778 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 163F07D5138165AA2371FBAE /* JetBrainsMono-Regular.ttf */; };
+		B0F7677FB270F23BD9F2F02D /* ConversationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF0E186EDCA14DECF906DBC /* ConversationTests.swift */; };
+		B23D97714CD79D242893E37B /* InkRuntime.txt in Resources */ = {isa = PBXBuildFile; fileRef = 37FC4AF9803681E8B26B0FFD /* InkRuntime.txt */; };
+		B2C46F24C9E7835B2127E895 /* ibm-plex-sans-hebrew-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9360A29C0F4F8698EF95D423 /* ibm-plex-sans-hebrew-LICENSE.txt */; };
+		B5642EA8EB32AA6632690767 /* RecentDocumentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410629B05BA06E092F5E7509 /* RecentDocumentsView.swift */; };
+		B5E75D51C15C5915A16351A4 /* SyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98D2281FE5399FC8F5A1B87 /* SyncTests.swift */; };
+		B72A3894F297C942E56D3A39 /* CourierPrime-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 13255B83BC3E77EBA45F915D /* CourierPrime-Regular.ttf */; };
+		B87876370EF0CC438D2006F6 /* frank-ruhl-libre-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 4882EFAA24B1AD404105F076 /* frank-ruhl-libre-LICENSE.txt */; };
+		BA898CBF48F72D7B0D57C292 /* IBMPlexSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C71ED73CC21C189E91E8E994 /* IBMPlexSans-Bold.ttf */; };
+		BE67EC56ABE8C47E6DD093F2 /* Replica.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67A55AEAA0D235057188B8BA /* Replica.swift */; };
+		BF4662D37A17D593473322C1 /* JetBrainsMono-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 597BDBD83043CE7476182164 /* JetBrainsMono-Italic.ttf */; };
+		C1763F5F9261119E3F8A76BE /* jetbrains-mono-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1364D23BB49AFD75299E8854 /* jetbrains-mono-LICENSE.txt */; };
+		C5B8F3D2BFBC102E70F23ED6 /* IBMPlexSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8C866A4269B0FE23891D5927 /* IBMPlexSans-Regular.ttf */; };
+		C5E0484D271E068F11E67B9D /* ReadingWordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9335FD84627790666C239B82 /* ReadingWordsTests.swift */; };
+		C8368347FB3C11726EC35908 /* LocdocRecent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0EAB1C6A643400FD05DF1328 /* LocdocRecent.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C9A34A1656A57215D404C0D1 /* IBMPlexSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B3B41FD6FA8CCCE2528A5AFD /* IBMPlexSans-SemiBold.ttf */; };
+		CAE612C7AC221279732E4067 /* lora-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CA7D195B1A2C12A42C9E4E44 /* lora-LICENSE.txt */; };
+		CC9137C81103D0F5460F6E80 /* DocumentFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED1F1BD6212E3FC38F1DCAA /* DocumentFooter.swift */; };
+		CFDC52F1E48A05812B449B33 /* ReadingWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2194A4036E99582B15D96146 /* ReadingWords.swift */; };
+		D1313A174C6A790C9F082395 /* EditorTablePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBAECDB2D1AFDE71570DCDD7 /* EditorTablePreview.swift */; };
+		D3024BB280B1692426A1CDE0 /* InkRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED39D746A845FFF491669DA /* InkRuntime.swift */; };
+		E007D6DFC0558C3B010F5F09 /* EditorSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E534AE620D48D244672AF7D7 /* EditorSurfaceTests.swift */; };
+		E2870022007DD22832F0E822 /* cousine-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 808D1AA4F938F4C980D841A5 /* cousine-LICENSE.txt */; };
+		E681040C04CE3E863807DE74 /* FontLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EB7431EE045EDD13D1E28AC /* FontLibrary.swift */; };
+		ED87DA6BDB455B6DB9250E40 /* dm-sans-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 794C8E55ACD737CA99872021 /* dm-sans-LICENSE.txt */; };
+		EEDBBC7FB5F79D990228D3DE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FD85B77C234565FD3BAE609E /* Assets.xcassets */; };
+		EF8D5BF4B9160EA7D6629A60 /* ibm-plex-sans-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 65A2B25D6D2174E186416CFB /* ibm-plex-sans-LICENSE.txt */; };
+		F1387E33A5D39FBEDBAC86FB /* Drawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9C8FC2FF240429DCA3EC4FA /* Drawer.swift */; };
+		F1C2C2BE9694B3A2626CEF1F /* InkRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE55F367A5089B84C2A1D5C /* InkRuntimeTests.swift */; };
+		F318F271A96C667C7A0B38B5 /* CascadiaMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A011E5326CBBE0BC3FA500BC /* CascadiaMono-Bold.ttf */; };
+		F6611248333B6D72DD1F628A /* SyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77F090A0D8FF2F19983B459E /* SyncStore.swift */; };
+		F67999485DE9B33167EA31FB /* EditorInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D499A97691993350C68276 /* EditorInk.swift */; };
+		F79BA871349792D10BCFAE63 /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E941D56236ED2B255A430FF /* Browser.swift */; };
+		FF9676C362AA7A7CB687EF50 /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9231DB3ED5E02FE0FDBD5623 /* Editor.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		FDF93C1B4625FA682C2493AA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A87E4F678C0ACBCDE92C4EFA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 137E133C5D3E0E1D1F97D3AD;
+			remoteInfo = Locdoc;
+		};
+		FF3A54767009D3A56B0C84A8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A87E4F678C0ACBCDE92C4EFA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8F66DF4997B3FAC74D803313;
+			remoteInfo = LocdocRecent;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8B4899CAFAE03AE12A7364F6 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C8368347FB3C11726EC35908 /* LocdocRecent.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0426DF03D038CBF5AB0AA70D /* CourierPrime-BoldItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CourierPrime-BoldItalic.ttf"; sourceTree = "<group>"; };
+		0561546F253BF59D158A8D59 /* CourierPrime-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CourierPrime-Italic.ttf"; sourceTree = "<group>"; };
+		06BA34EF78374943E34C13E7 /* ScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTests.swift; sourceTree = "<group>"; };
+		0AAF98C823361BE4B06B7BEF /* frank-ruhl-libre-hebrew-400-normal.woff2 */ = {isa = PBXFileReference; path = "frank-ruhl-libre-hebrew-400-normal.woff2"; sourceTree = "<group>"; };
+		0AB960F29924228E4DE8EAFC /* SyntaxReference.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = SyntaxReference.json; sourceTree = "<group>"; };
+		0BF8A9D650563E7DBE27D847 /* InkProject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkProject.swift; sourceTree = "<group>"; };
+		0D142C126EC984F22150A81A /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		0DF0E186EDCA14DECF906DBC /* ConversationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTests.swift; sourceTree = "<group>"; };
+		0E834B6D1A5965E674B778C0 /* EditorMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorMedia.swift; sourceTree = "<group>"; };
+		0EAB1C6A643400FD05DF1328 /* LocdocRecent.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LocdocRecent.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		13255B83BC3E77EBA45F915D /* CourierPrime-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CourierPrime-Regular.ttf"; sourceTree = "<group>"; };
+		132A25BD3636193CAA68BAE0 /* LocdocTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LocdocTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1364D23BB49AFD75299E8854 /* jetbrains-mono-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "jetbrains-mono-LICENSE.txt"; sourceTree = "<group>"; };
+		141CCB495851070FFBEAD8D8 /* IBMPlexSansHebrew-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexSansHebrew-Regular.ttf"; sourceTree = "<group>"; };
+		152747DC76CE0830CD5F1894 /* FontLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontLibraryTests.swift; sourceTree = "<group>"; };
+		163F07D5138165AA2371FBAE /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Regular.ttf"; sourceTree = "<group>"; };
+		1B7A800CE5DD1AF18D1BDD2E /* courier-prime-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "courier-prime-LICENSE.txt"; sourceTree = "<group>"; };
+		2194A4036E99582B15D96146 /* ReadingWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingWords.swift; sourceTree = "<group>"; };
+		274FB83FE2312C83DCDE76B9 /* HistoryDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryDiff.swift; sourceTree = "<group>"; };
+		2C9BA037DE169D92EEB88E90 /* Lora-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Lora-Regular.ttf"; sourceTree = "<group>"; };
+		2ED39D746A845FFF491669DA /* InkRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkRuntime.swift; sourceTree = "<group>"; };
+		35185D43F6822742B3BAB29A /* EditorProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorProjectionTests.swift; sourceTree = "<group>"; };
+		36204A26C842155641B79DEA /* frank-ruhl-libre-hebrew-700-normal.woff2 */ = {isa = PBXFileReference; path = "frank-ruhl-libre-hebrew-700-normal.woff2"; sourceTree = "<group>"; };
+		3746880EAF48AA8EF690277C /* cousine-hebrew-400-normal.woff2 */ = {isa = PBXFileReference; path = "cousine-hebrew-400-normal.woff2"; sourceTree = "<group>"; };
+		37FC4AF9803681E8B26B0FFD /* InkRuntime.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = InkRuntime.txt; sourceTree = "<group>"; };
+		3BE021224EFA5D1664B63EC6 /* MediaCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCache.swift; sourceTree = "<group>"; };
+		3C9CDB3A2FC44B1570541AC1 /* Sharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sharing.swift; sourceTree = "<group>"; };
+		3DA23E74A20D2340FFCA94A4 /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
+		3EB7431EE045EDD13D1E28AC /* FontLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontLibrary.swift; sourceTree = "<group>"; };
+		40D3D33B7D1D4785DC18BF62 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		4102B23281B57371CD81F151 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
+		410629B05BA06E092F5E7509 /* RecentDocumentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentDocumentsView.swift; sourceTree = "<group>"; };
+		4540D5813CFF9859583F8CCF /* miriam-libre-hebrew-400-normal.woff2 */ = {isa = PBXFileReference; path = "miriam-libre-hebrew-400-normal.woff2"; sourceTree = "<group>"; };
+		462834CEBEA3C1EAC4FD3FD8 /* SyncSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSession.swift; sourceTree = "<group>"; };
+		466BA49824282287533669C7 /* EditorFonts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorFonts.swift; sourceTree = "<group>"; };
+		4882EFAA24B1AD404105F076 /* frank-ruhl-libre-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "frank-ruhl-libre-LICENSE.txt"; sourceTree = "<group>"; };
+		597BDBD83043CE7476182164 /* JetBrainsMono-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Italic.ttf"; sourceTree = "<group>"; };
+		5E27CC527E6C78C28E45C232 /* EditorInkPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInkPlayer.swift; sourceTree = "<group>"; };
+		5E75B6E6BFA66F3F46CEA39F /* miriam-libre-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "miriam-libre-LICENSE.txt"; sourceTree = "<group>"; };
+		5EC68170DEBCAF09F68BA761 /* EditorSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSurface.swift; sourceTree = "<group>"; };
+		62A640409F80B2FD25C7B5E9 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
+		65A2B25D6D2174E186416CFB /* ibm-plex-sans-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ibm-plex-sans-LICENSE.txt"; sourceTree = "<group>"; };
+		67A55AEAA0D235057188B8BA /* Replica.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Replica.swift; sourceTree = "<group>"; };
+		683F63FA1AB9893D44BE678B /* IBMPlexSans-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexSans-Medium.ttf"; sourceTree = "<group>"; };
+		6A83E78D1CB44902E1187236 /* EditorStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorStyle.swift; sourceTree = "<group>"; };
+		6C6E6863DCF7998A0591A6E8 /* JetBrainsMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Bold.ttf"; sourceTree = "<group>"; };
+		6DB753586D53ADBDAEDEA900 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		6E941D56236ED2B255A430FF /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
+		6EB8C96231775D483768040D /* bebas-neue-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "bebas-neue-LICENSE.txt"; sourceTree = "<group>"; };
+		71CE6E49B4B04C63D60949B8 /* font-catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "font-catalog.json"; sourceTree = "<group>"; };
+		731A7FD74CCB3996B6157AAC /* FileQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileQueueTests.swift; sourceTree = "<group>"; };
+		77F090A0D8FF2F19983B459E /* SyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStore.swift; sourceTree = "<group>"; };
+		794C8E55ACD737CA99872021 /* dm-sans-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "dm-sans-LICENSE.txt"; sourceTree = "<group>"; };
+		808D1AA4F938F4C980D841A5 /* cousine-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cousine-LICENSE.txt"; sourceTree = "<group>"; };
+		82C56587502DD1C16D7778B3 /* cousine-hebrew-700-normal.woff2 */ = {isa = PBXFileReference; path = "cousine-hebrew-700-normal.woff2"; sourceTree = "<group>"; };
+		8617B4ECDB1CAC6E011B688C /* miriam-libre-hebrew-700-normal.woff2 */ = {isa = PBXFileReference; path = "miriam-libre-hebrew-700-normal.woff2"; sourceTree = "<group>"; };
+		89FFC3E57F91EAE14EBD09AF /* CourierPrime-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CourierPrime-Bold.ttf"; sourceTree = "<group>"; };
+		8ADA1F687D2CE17D4CFAF54D /* cascadia-mono-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "cascadia-mono-LICENSE.txt"; sourceTree = "<group>"; };
+		8C41129739AC631733BD6013 /* DocumentOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentOptions.swift; sourceTree = "<group>"; };
+		8C866A4269B0FE23891D5927 /* IBMPlexSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexSans-Regular.ttf"; sourceTree = "<group>"; };
+		8C95DE3938CAD4939485CD84 /* EditorProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorProjection.swift; sourceTree = "<group>"; };
+		8ED1F1BD6212E3FC38F1DCAA /* DocumentFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentFooter.swift; sourceTree = "<group>"; };
+		9231DB3ED5E02FE0FDBD5623 /* Editor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editor.swift; sourceTree = "<group>"; };
+		9335FD84627790666C239B82 /* ReadingWordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingWordsTests.swift; sourceTree = "<group>"; };
+		9360A29C0F4F8698EF95D423 /* ibm-plex-sans-hebrew-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ibm-plex-sans-hebrew-LICENSE.txt"; sourceTree = "<group>"; };
+		9AE55F367A5089B84C2A1D5C /* InkRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkRuntimeTests.swift; sourceTree = "<group>"; };
+		9FBD3D4BB3CB97028440C998 /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
+		A011E5326CBBE0BC3FA500BC /* CascadiaMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CascadiaMono-Bold.ttf"; sourceTree = "<group>"; };
+		A07ECFDA4B372776D5990024 /* BebasNeue-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BebasNeue-Regular.ttf"; sourceTree = "<group>"; };
+		A0F837467427CDE70FA623A4 /* EditorReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorReading.swift; sourceTree = "<group>"; };
+		A5D499A97691993350C68276 /* EditorInk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInk.swift; sourceTree = "<group>"; };
+		A602D9B9834EB68C53FFB2C4 /* DrawerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawerTests.swift; sourceTree = "<group>"; };
+		AE3F9C3FEC641DBC2DFF4A08 /* LocdocApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocdocApp.swift; sourceTree = "<group>"; };
+		AFE98EE3917C632AD73C34D1 /* EditorFountain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorFountain.swift; sourceTree = "<group>"; };
+		B3B41FD6FA8CCCE2528A5AFD /* IBMPlexSans-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexSans-SemiBold.ttf"; sourceTree = "<group>"; };
+		B5F28D77DEF9787582D98069 /* InkLicense.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = InkLicense.txt; sourceTree = "<group>"; };
+		B68CD4940412557500FA8B3C /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
+		B9C8FC2FF240429DCA3EC4FA /* Drawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drawer.swift; sourceTree = "<group>"; };
+		BA06B6F807A0FCB4F03D9A45 /* EditorComments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorComments.swift; sourceTree = "<group>"; };
+		BA255A2173EC08BC51B18256 /* Locdoc.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Locdoc.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF76EA4CA5AC2F2636648B6F /* DMSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Regular.ttf"; sourceTree = "<group>"; };
+		C1077AC5B090786F772C6DE2 /* ibm-plex-sans-hebrew-hebrew-700-normal.woff2 */ = {isa = PBXFileReference; path = "ibm-plex-sans-hebrew-hebrew-700-normal.woff2"; sourceTree = "<group>"; };
+		C43D1E6BA93A1173495998CB /* RecentDocumentsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentDocumentsWidget.swift; sourceTree = "<group>"; };
+		C46F689B5099873C2DD8657F /* EditorAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorAppearance.swift; sourceTree = "<group>"; };
+		C71ED73CC21C189E91E8E994 /* IBMPlexSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexSans-Bold.ttf"; sourceTree = "<group>"; };
+		C7E8D293145DA0C0F8CF341D /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
+		C888F3EBB06E6781D08CB4AB /* EditorLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorLinks.swift; sourceTree = "<group>"; };
+		C94332A6EEE5647574B87537 /* LDDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LDDialog.swift; sourceTree = "<group>"; };
+		C969905D3C6B992359C9FF97 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
+		CA7D195B1A2C12A42C9E4E44 /* lora-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "lora-LICENSE.txt"; sourceTree = "<group>"; };
+		D4E9DB96D8A5DBA2378687D1 /* SyncWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncWire.swift; sourceTree = "<group>"; };
+		DF721EC18030EE6F79675829 /* FileQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileQueue.swift; sourceTree = "<group>"; };
+		E2176C38881CABEB6E11FD3C /* DocumentScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentScreen.swift; sourceTree = "<group>"; };
+		E50BAB68F1ECFFB384760318 /* RecentAge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentAge.swift; sourceTree = "<group>"; };
+		E534AE620D48D244672AF7D7 /* EditorSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSurfaceTests.swift; sourceTree = "<group>"; };
+		E5A4BFA18E3654DD97B64F22 /* RecentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentWidget.swift; sourceTree = "<group>"; };
+		E612BA095A6ED06521F8E636 /* SyntaxHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntaxHelp.swift; sourceTree = "<group>"; };
+		E7E9054EEAEE17B847230368 /* CascadiaMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "CascadiaMono-Regular.ttf"; sourceTree = "<group>"; };
+		E98D2281FE5399FC8F5A1B87 /* SyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTests.swift; sourceTree = "<group>"; };
+		EBAECDB2D1AFDE71570DCDD7 /* EditorTablePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorTablePreview.swift; sourceTree = "<group>"; };
+		F21F778A65B0B5097693577D /* JetBrainsMono-BoldItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-BoldItalic.ttf"; sourceTree = "<group>"; };
+		F3107254A4235CBB79DE48F4 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
+		F63B4741D4F3B10938F00CC8 /* phosphor-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "phosphor-LICENSE.txt"; sourceTree = "<group>"; };
+		F8DB770B7238B8C2632F8A6B /* ReplicaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplicaTests.swift; sourceTree = "<group>"; };
+		FCE8818101F36DB71852B4B1 /* EditorCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorCache.swift; sourceTree = "<group>"; };
+		FD85B77C234565FD3BAE609E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		26E9B675E3B35EFC1ABB5FB3 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				0DF0E186EDCA14DECF906DBC /* ConversationTests.swift */,
+				A602D9B9834EB68C53FFB2C4 /* DrawerTests.swift */,
+				35185D43F6822742B3BAB29A /* EditorProjectionTests.swift */,
+				E534AE620D48D244672AF7D7 /* EditorSurfaceTests.swift */,
+				731A7FD74CCB3996B6157AAC /* FileQueueTests.swift */,
+				152747DC76CE0830CD5F1894 /* FontLibraryTests.swift */,
+				F3107254A4235CBB79DE48F4 /* HistoryTests.swift */,
+				9AE55F367A5089B84C2A1D5C /* InkRuntimeTests.swift */,
+				9335FD84627790666C239B82 /* ReadingWordsTests.swift */,
+				F8DB770B7238B8C2632F8A6B /* ReplicaTests.swift */,
+				06BA34EF78374943E34C13E7 /* ScreenTests.swift */,
+				E98D2281FE5399FC8F5A1B87 /* SyncTests.swift */,
+				4102B23281B57371CD81F151 /* WidgetTests.swift */,
+				B68CD4940412557500FA8B3C /* WorkspaceTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		4A23F72DD88E84EB530B3168 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				FD85B77C234565FD3BAE609E /* Assets.xcassets */,
+				6EB8C96231775D483768040D /* bebas-neue-LICENSE.txt */,
+				A07ECFDA4B372776D5990024 /* BebasNeue-Regular.ttf */,
+				8ADA1F687D2CE17D4CFAF54D /* cascadia-mono-LICENSE.txt */,
+				A011E5326CBBE0BC3FA500BC /* CascadiaMono-Bold.ttf */,
+				E7E9054EEAEE17B847230368 /* CascadiaMono-Regular.ttf */,
+				1B7A800CE5DD1AF18D1BDD2E /* courier-prime-LICENSE.txt */,
+				89FFC3E57F91EAE14EBD09AF /* CourierPrime-Bold.ttf */,
+				0426DF03D038CBF5AB0AA70D /* CourierPrime-BoldItalic.ttf */,
+				0561546F253BF59D158A8D59 /* CourierPrime-Italic.ttf */,
+				13255B83BC3E77EBA45F915D /* CourierPrime-Regular.ttf */,
+				3746880EAF48AA8EF690277C /* cousine-hebrew-400-normal.woff2 */,
+				82C56587502DD1C16D7778B3 /* cousine-hebrew-700-normal.woff2 */,
+				808D1AA4F938F4C980D841A5 /* cousine-LICENSE.txt */,
+				794C8E55ACD737CA99872021 /* dm-sans-LICENSE.txt */,
+				BF76EA4CA5AC2F2636648B6F /* DMSans-Regular.ttf */,
+				0AAF98C823361BE4B06B7BEF /* frank-ruhl-libre-hebrew-400-normal.woff2 */,
+				36204A26C842155641B79DEA /* frank-ruhl-libre-hebrew-700-normal.woff2 */,
+				4882EFAA24B1AD404105F076 /* frank-ruhl-libre-LICENSE.txt */,
+				C1077AC5B090786F772C6DE2 /* ibm-plex-sans-hebrew-hebrew-700-normal.woff2 */,
+				9360A29C0F4F8698EF95D423 /* ibm-plex-sans-hebrew-LICENSE.txt */,
+				65A2B25D6D2174E186416CFB /* ibm-plex-sans-LICENSE.txt */,
+				C71ED73CC21C189E91E8E994 /* IBMPlexSans-Bold.ttf */,
+				683F63FA1AB9893D44BE678B /* IBMPlexSans-Medium.ttf */,
+				8C866A4269B0FE23891D5927 /* IBMPlexSans-Regular.ttf */,
+				B3B41FD6FA8CCCE2528A5AFD /* IBMPlexSans-SemiBold.ttf */,
+				141CCB495851070FFBEAD8D8 /* IBMPlexSansHebrew-Regular.ttf */,
+				B5F28D77DEF9787582D98069 /* InkLicense.txt */,
+				37FC4AF9803681E8B26B0FFD /* InkRuntime.txt */,
+				1364D23BB49AFD75299E8854 /* jetbrains-mono-LICENSE.txt */,
+				6C6E6863DCF7998A0591A6E8 /* JetBrainsMono-Bold.ttf */,
+				F21F778A65B0B5097693577D /* JetBrainsMono-BoldItalic.ttf */,
+				597BDBD83043CE7476182164 /* JetBrainsMono-Italic.ttf */,
+				163F07D5138165AA2371FBAE /* JetBrainsMono-Regular.ttf */,
+				CA7D195B1A2C12A42C9E4E44 /* lora-LICENSE.txt */,
+				2C9BA037DE169D92EEB88E90 /* Lora-Regular.ttf */,
+				4540D5813CFF9859583F8CCF /* miriam-libre-hebrew-400-normal.woff2 */,
+				8617B4ECDB1CAC6E011B688C /* miriam-libre-hebrew-700-normal.woff2 */,
+				5E75B6E6BFA66F3F46CEA39F /* miriam-libre-LICENSE.txt */,
+				F63B4741D4F3B10938F00CC8 /* phosphor-LICENSE.txt */,
+				0AB960F29924228E4DE8EAFC /* SyntaxReference.json */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		603682D31704542938386487 /* public */ = {
+			isa = PBXGroup;
+			children = (
+				71CE6E49B4B04C63D60949B8 /* font-catalog.json */,
+			);
+			name = public;
+			path = ../public;
+			sourceTree = "<group>";
+		};
+		819CB817F439258C8F4D172D /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				410629B05BA06E092F5E7509 /* RecentDocumentsView.swift */,
+				C43D1E6BA93A1173495998CB /* RecentDocumentsWidget.swift */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		9E3898D18DCF9E6E29CB41F6 = {
+			isa = PBXGroup;
+			children = (
+				FB2A0015664478BCF97FA606 /* App */,
+				603682D31704542938386487 /* public */,
+				4A23F72DD88E84EB530B3168 /* Resources */,
+				D91D3173A8A121BD1A4FC8B8 /* Shared */,
+				26E9B675E3B35EFC1ABB5FB3 /* Tests */,
+				819CB817F439258C8F4D172D /* Widget */,
+				F5A2082FBA2A7B76CAFB14D7 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D91D3173A8A121BD1A4FC8B8 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				C7E8D293145DA0C0F8CF341D /* Brand.swift */,
+				E50BAB68F1ECFFB384760318 /* RecentAge.swift */,
+				C969905D3C6B992359C9FF97 /* WidgetSnapshot.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		F5A2082FBA2A7B76CAFB14D7 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BA255A2173EC08BC51B18256 /* Locdoc.app */,
+				0EAB1C6A643400FD05DF1328 /* LocdocRecent.appex */,
+				132A25BD3636193CAA68BAE0 /* LocdocTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FB2A0015664478BCF97FA606 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				6DB753586D53ADBDAEDEA900 /* API.swift */,
+				6E941D56236ED2B255A430FF /* Browser.swift */,
+				9FBD3D4BB3CB97028440C998 /* Design.swift */,
+				8ED1F1BD6212E3FC38F1DCAA /* DocumentFooter.swift */,
+				8C41129739AC631733BD6013 /* DocumentOptions.swift */,
+				E2176C38881CABEB6E11FD3C /* DocumentScreen.swift */,
+				B9C8FC2FF240429DCA3EC4FA /* Drawer.swift */,
+				9231DB3ED5E02FE0FDBD5623 /* Editor.swift */,
+				C46F689B5099873C2DD8657F /* EditorAppearance.swift */,
+				FCE8818101F36DB71852B4B1 /* EditorCache.swift */,
+				BA06B6F807A0FCB4F03D9A45 /* EditorComments.swift */,
+				466BA49824282287533669C7 /* EditorFonts.swift */,
+				AFE98EE3917C632AD73C34D1 /* EditorFountain.swift */,
+				A5D499A97691993350C68276 /* EditorInk.swift */,
+				5E27CC527E6C78C28E45C232 /* EditorInkPlayer.swift */,
+				C888F3EBB06E6781D08CB4AB /* EditorLinks.swift */,
+				0E834B6D1A5965E674B778C0 /* EditorMedia.swift */,
+				8C95DE3938CAD4939485CD84 /* EditorProjection.swift */,
+				A0F837467427CDE70FA623A4 /* EditorReading.swift */,
+				6A83E78D1CB44902E1187236 /* EditorStyle.swift */,
+				5EC68170DEBCAF09F68BA761 /* EditorSurface.swift */,
+				EBAECDB2D1AFDE71570DCDD7 /* EditorTablePreview.swift */,
+				DF721EC18030EE6F79675829 /* FileQueue.swift */,
+				3DA23E74A20D2340FFCA94A4 /* Files.swift */,
+				3EB7431EE045EDD13D1E28AC /* FontLibrary.swift */,
+				62A640409F80B2FD25C7B5E9 /* History.swift */,
+				274FB83FE2312C83DCDE76B9 /* HistoryDiff.swift */,
+				0BF8A9D650563E7DBE27D847 /* InkProject.swift */,
+				2ED39D746A845FFF491669DA /* InkRuntime.swift */,
+				C94332A6EEE5647574B87537 /* LDDialog.swift */,
+				AE3F9C3FEC641DBC2DFF4A08 /* LocdocApp.swift */,
+				3BE021224EFA5D1664B63EC6 /* MediaCache.swift */,
+				40D3D33B7D1D4785DC18BF62 /* Models.swift */,
+				2194A4036E99582B15D96146 /* ReadingWords.swift */,
+				E5A4BFA18E3654DD97B64F22 /* RecentWidget.swift */,
+				67A55AEAA0D235057188B8BA /* Replica.swift */,
+				3C9CDB3A2FC44B1570541AC1 /* Sharing.swift */,
+				462834CEBEA3C1EAC4FD3FD8 /* SyncSession.swift */,
+				77F090A0D8FF2F19983B459E /* SyncStore.swift */,
+				D4E9DB96D8A5DBA2378687D1 /* SyncWire.swift */,
+				E612BA095A6ED06521F8E636 /* SyntaxHelp.swift */,
+				0D142C126EC984F22150A81A /* Workspace.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		137E133C5D3E0E1D1F97D3AD /* Locdoc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7E8F65CD35C323916A45EE80 /* Build configuration list for PBXNativeTarget "Locdoc" */;
+			buildPhases = (
+				16A227DC812C00390AEFD72A /* Build native collaboration library */,
+				E4FCDB18803847198ACEFC68 /* Sources */,
+				FEBB911F3000D89CC4337E69 /* Resources */,
+				8B4899CAFAE03AE12A7364F6 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1CEF5EEDD2265FF96B9461F4 /* PBXTargetDependency */,
+			);
+			name = Locdoc;
+			packageProductDependencies = (
+			);
+			productName = Locdoc;
+			productReference = BA255A2173EC08BC51B18256 /* Locdoc.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8F66DF4997B3FAC74D803313 /* LocdocRecent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B62FA6ABE332815E22CCB1D /* Build configuration list for PBXNativeTarget "LocdocRecent" */;
+			buildPhases = (
+				DCA90B7C7D180CC552DFC71F /* Sources */,
+				3C12A367555D489A254B4C53 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LocdocRecent;
+			packageProductDependencies = (
+			);
+			productName = LocdocRecent;
+			productReference = 0EAB1C6A643400FD05DF1328 /* LocdocRecent.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		AF4CED2DDDF0EF128C679618 /* LocdocTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9FACCB58F9A6F594472E90A1 /* Build configuration list for PBXNativeTarget "LocdocTests" */;
+			buildPhases = (
+				A7415C97E4B2B3B0A9C4F97B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E917AC5C3568037F242209A5 /* PBXTargetDependency */,
+			);
+			name = LocdocTests;
+			packageProductDependencies = (
+			);
+			productName = LocdocTests;
+			productReference = 132A25BD3636193CAA68BAE0 /* LocdocTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A87E4F678C0ACBCDE92C4EFA /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					137E133C5D3E0E1D1F97D3AD = {
+						DevelopmentTeam = H4K2MSF2SG;
+						ProvisioningStyle = Automatic;
+					};
+					8F66DF4997B3FAC74D803313 = {
+						DevelopmentTeam = H4K2MSF2SG;
+						ProvisioningStyle = Automatic;
+					};
+					AF4CED2DDDF0EF128C679618 = {
+						DevelopmentTeam = H4K2MSF2SG;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 4B085D1860C09C0999170CB7 /* Build configuration list for PBXProject "Locdoc" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9E3898D18DCF9E6E29CB41F6;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F5A2082FBA2A7B76CAFB14D7 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				137E133C5D3E0E1D1F97D3AD /* Locdoc */,
+				8F66DF4997B3FAC74D803313 /* LocdocRecent */,
+				AF4CED2DDDF0EF128C679618 /* LocdocTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		3C12A367555D489A254B4C53 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0B04819B59E2D5E33399E5AF /* Assets.xcassets in Resources */,
+				54A647D6C7A11037F2584AF6 /* BebasNeue-Regular.ttf in Resources */,
+				92D55471149D16052D53054F /* IBMPlexSans-Regular.ttf in Resources */,
+				01B441837A8473A286BC57F4 /* IBMPlexSans-SemiBold.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEBB911F3000D89CC4337E69 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EEDBBC7FB5F79D990228D3DE /* Assets.xcassets in Resources */,
+				0781FE280A0A6A816C7B9B0B /* BebasNeue-Regular.ttf in Resources */,
+				F318F271A96C667C7A0B38B5 /* CascadiaMono-Bold.ttf in Resources */,
+				60B07BADC5D9536B4E8820D5 /* CascadiaMono-Regular.ttf in Resources */,
+				8E33913C0D29C0F61CEA2214 /* CourierPrime-Bold.ttf in Resources */,
+				54B3E6C798A355E2FD292C52 /* CourierPrime-BoldItalic.ttf in Resources */,
+				72BEE0AA9D291FFA2FC41677 /* CourierPrime-Italic.ttf in Resources */,
+				B72A3894F297C942E56D3A39 /* CourierPrime-Regular.ttf in Resources */,
+				80A347CB530BA57E35D5EF4B /* DMSans-Regular.ttf in Resources */,
+				BA898CBF48F72D7B0D57C292 /* IBMPlexSans-Bold.ttf in Resources */,
+				078CF5B3AD75F88287D9A16D /* IBMPlexSans-Medium.ttf in Resources */,
+				C5B8F3D2BFBC102E70F23ED6 /* IBMPlexSans-Regular.ttf in Resources */,
+				C9A34A1656A57215D404C0D1 /* IBMPlexSans-SemiBold.ttf in Resources */,
+				188392CEDEA0C5585D5EE56E /* IBMPlexSansHebrew-Regular.ttf in Resources */,
+				309599702BC9AA97638273CD /* InkLicense.txt in Resources */,
+				B23D97714CD79D242893E37B /* InkRuntime.txt in Resources */,
+				33F2EE54958ED5E1AA67CE48 /* JetBrainsMono-Bold.ttf in Resources */,
+				AB13F6CF8B9529EEFDCC442E /* JetBrainsMono-BoldItalic.ttf in Resources */,
+				BF4662D37A17D593473322C1 /* JetBrainsMono-Italic.ttf in Resources */,
+				B07CD0B1B0BDBD1B18444778 /* JetBrainsMono-Regular.ttf in Resources */,
+				58689FE9EDCE69DC4731B828 /* Lora-Regular.ttf in Resources */,
+				7A0E56F7C77DC3746124F788 /* SyntaxReference.json in Resources */,
+				1187F1B6158D5EBB8E2B0A79 /* bebas-neue-LICENSE.txt in Resources */,
+				8A602743223094B070C0CCD8 /* cascadia-mono-LICENSE.txt in Resources */,
+				5E23DC0DA7B1EBA4E9BBAC92 /* courier-prime-LICENSE.txt in Resources */,
+				E2870022007DD22832F0E822 /* cousine-LICENSE.txt in Resources */,
+				3494759B4BC7BDB13B60B8DA /* cousine-hebrew-400-normal.woff2 in Resources */,
+				4CAF2F4C3EFA9CE8ADE31D39 /* cousine-hebrew-700-normal.woff2 in Resources */,
+				ED87DA6BDB455B6DB9250E40 /* dm-sans-LICENSE.txt in Resources */,
+				265ADFEE3A48375CD3C888A4 /* font-catalog.json in Resources */,
+				B87876370EF0CC438D2006F6 /* frank-ruhl-libre-LICENSE.txt in Resources */,
+				3492CDE307D10E4ABA8E8904 /* frank-ruhl-libre-hebrew-400-normal.woff2 in Resources */,
+				392F1FA7285749F2CAE00B70 /* frank-ruhl-libre-hebrew-700-normal.woff2 in Resources */,
+				EF8D5BF4B9160EA7D6629A60 /* ibm-plex-sans-LICENSE.txt in Resources */,
+				B2C46F24C9E7835B2127E895 /* ibm-plex-sans-hebrew-LICENSE.txt in Resources */,
+				78F5D5C477787F10DAB192A7 /* ibm-plex-sans-hebrew-hebrew-700-normal.woff2 in Resources */,
+				C1763F5F9261119E3F8A76BE /* jetbrains-mono-LICENSE.txt in Resources */,
+				CAE612C7AC221279732E4067 /* lora-LICENSE.txt in Resources */,
+				3A9FC75F0DBF4A324832CDCB /* miriam-libre-LICENSE.txt in Resources */,
+				18EF6CB4B0ECF75B7D7D05C1 /* miriam-libre-hebrew-400-normal.woff2 in Resources */,
+				550C66C8DC2404FBA0E3347B /* miriam-libre-hebrew-700-normal.woff2 in Resources */,
+				AF02098DA8F2E518016C5122 /* phosphor-LICENSE.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		16A227DC812C00390AEFD72A /* Build native collaboration library */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build native collaboration library";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/Replica/build.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A7415C97E4B2B3B0A9C4F97B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0F7677FB270F23BD9F2F02D /* ConversationTests.swift in Sources */,
+				7DCC395B74401C373B2C3900 /* DrawerTests.swift in Sources */,
+				92045B50A41C89558EE2A041 /* EditorProjectionTests.swift in Sources */,
+				E007D6DFC0558C3B010F5F09 /* EditorSurfaceTests.swift in Sources */,
+				7DB6B5C03B0DA4F5118BE2FB /* FileQueueTests.swift in Sources */,
+				184ED5E65C84D2FAE4CF80CF /* FontLibraryTests.swift in Sources */,
+				ACC2F32CF89719E48E5FD844 /* HistoryTests.swift in Sources */,
+				F1C2C2BE9694B3A2626CEF1F /* InkRuntimeTests.swift in Sources */,
+				C5E0484D271E068F11E67B9D /* ReadingWordsTests.swift in Sources */,
+				B5642EA8EB32AA6632690767 /* RecentDocumentsView.swift in Sources */,
+				66755D1942317A4FDA2F5253 /* ReplicaTests.swift in Sources */,
+				629D2DB41E66D43F940CC83F /* ScreenTests.swift in Sources */,
+				B5E75D51C15C5915A16351A4 /* SyncTests.swift in Sources */,
+				586E0DEF6A238EC66BA2D9BA /* WidgetTests.swift in Sources */,
+				68B3B1DD973F4F46957E26A9 /* WorkspaceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DCA90B7C7D180CC552DFC71F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7B6AD1ED137B272013D54228 /* Brand.swift in Sources */,
+				726BB146AED8049449488773 /* RecentAge.swift in Sources */,
+				48404BE6C1ABE52292BAE0FA /* RecentDocumentsView.swift in Sources */,
+				47CA62B3E42A3D00BE7D2026 /* RecentDocumentsWidget.swift in Sources */,
+				6ACC5F60250C4C0530871A27 /* WidgetSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E4FCDB18803847198ACEFC68 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				08C01FF0A989D9C200C184CD /* API.swift in Sources */,
+				6B305AD33083F5C38ED0A977 /* Brand.swift in Sources */,
+				F79BA871349792D10BCFAE63 /* Browser.swift in Sources */,
+				6F2CF94249FEA3080E8FB7D9 /* Design.swift in Sources */,
+				CC9137C81103D0F5460F6E80 /* DocumentFooter.swift in Sources */,
+				275A54DF9F8DD416316C27E2 /* DocumentOptions.swift in Sources */,
+				391728C9A5FF31B73A7E1C6D /* DocumentScreen.swift in Sources */,
+				F1387E33A5D39FBEDBAC86FB /* Drawer.swift in Sources */,
+				FF9676C362AA7A7CB687EF50 /* Editor.swift in Sources */,
+				9BD29DB2CF911CB228627416 /* EditorAppearance.swift in Sources */,
+				5CBED35E8B09A7333C669449 /* EditorCache.swift in Sources */,
+				415441B1A0C95319A4C065EA /* EditorComments.swift in Sources */,
+				64720165D0F9D33D6AE93AD5 /* EditorFonts.swift in Sources */,
+				1727E4F0B69478495C088942 /* EditorFountain.swift in Sources */,
+				F67999485DE9B33167EA31FB /* EditorInk.swift in Sources */,
+				3F7BEAC45670E55FE1D11E3C /* EditorInkPlayer.swift in Sources */,
+				936AEEFDB58DEE1E6888286B /* EditorLinks.swift in Sources */,
+				3CE9E132F8042A8B8ED90B34 /* EditorMedia.swift in Sources */,
+				8863208C552E76937D7146D3 /* EditorProjection.swift in Sources */,
+				508D04ADEECCA5CF21B11C1D /* EditorReading.swift in Sources */,
+				008181E0F4D6B8FA6010B97C /* EditorStyle.swift in Sources */,
+				A5A07DD92EF81C434F4A6B9B /* EditorSurface.swift in Sources */,
+				D1313A174C6A790C9F082395 /* EditorTablePreview.swift in Sources */,
+				8CB6783C1633FD74186CBAD4 /* FileQueue.swift in Sources */,
+				4ED42545D7F840125EBD7F6A /* Files.swift in Sources */,
+				E681040C04CE3E863807DE74 /* FontLibrary.swift in Sources */,
+				637C7C6574533AC64F74649F /* History.swift in Sources */,
+				5A2BD7B3C116E0023A01847C /* HistoryDiff.swift in Sources */,
+				74880B5E82734AE089F87875 /* InkProject.swift in Sources */,
+				D3024BB280B1692426A1CDE0 /* InkRuntime.swift in Sources */,
+				4251D85081BEB3A28ADE86B5 /* LDDialog.swift in Sources */,
+				4131F02E3B48AA22046E7AC9 /* LocdocApp.swift in Sources */,
+				71544C924DA6424DEDE90A0E /* MediaCache.swift in Sources */,
+				8F7A9F7CBA3EEAA4D4E91FED /* Models.swift in Sources */,
+				CFDC52F1E48A05812B449B33 /* ReadingWords.swift in Sources */,
+				83C784455A3BB92342600E48 /* RecentAge.swift in Sources */,
+				59221FFAA15CA622A05E4B81 /* RecentWidget.swift in Sources */,
+				BE67EC56ABE8C47E6DD093F2 /* Replica.swift in Sources */,
+				860795A16073DB4619AA59E5 /* Sharing.swift in Sources */,
+				39BDCA8CD1F2A5ED85A8B9D7 /* SyncSession.swift in Sources */,
+				F6611248333B6D72DD1F628A /* SyncStore.swift in Sources */,
+				5EC20F1450A3F5D7D8701B1D /* SyncWire.swift in Sources */,
+				50BD78A3EAF95879099F78E5 /* SyntaxHelp.swift in Sources */,
+				A21000E23634529786188687 /* WidgetSnapshot.swift in Sources */,
+				2D6B5A9BD4958E6FA144F521 /* Workspace.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1CEF5EEDD2265FF96B9461F4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8F66DF4997B3FAC74D803313 /* LocdocRecent */;
+			targetProxy = FF3A54767009D3A56B0C84A8 /* PBXContainerItemProxy */;
+		};
+		E917AC5C3568037F242209A5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 137E133C5D3E0E1D1F97D3AD /* Locdoc */;
+			targetProxy = FDF93C1B4625FA682C2493AA /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1494DEE4C831DA44F79BCEFE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = H4K2MSF2SG;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_CODE_SIGN_FLAGS = "--keychain $(HOME)/Library/Keychains/login.keychain-db";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Replica/include";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		37C403740D14326FDC649A8D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LocdocRecent.entitlements;
+				INFOPLIST_FILE = RecentInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc.recent;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		5486A45ED5BA8F6EC1BF9590 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc.tests;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LOCDOC_WIDGET_TESTS";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Locdoc.app/Locdoc";
+			};
+			name = Release;
+		};
+		7EEDE9F15BC7C73344C31C3D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LocdocRecent.entitlements;
+				INFOPLIST_FILE = RecentInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc.recent;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		C1A379F014C3E56B069D2DB0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Locdoc.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)";
+				OTHER_LDFLAGS = "-llocdoc_replica -lsqlite3";
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		CF8973A3E754711A3A4EF87D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc.tests;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LOCDOC_WIDGET_TESTS";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Locdoc.app/Locdoc";
+			};
+			name = Debug;
+		};
+		DAF012B811D110467C155F33 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Locdoc.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)";
+				OTHER_LDFLAGS = "-llocdoc_replica -lsqlite3";
+				PRODUCT_BUNDLE_IDENTIFIER = com.simplicitybinary.locdoc;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		EA50C8F7D91F358DD4D8AD3B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = H4K2MSF2SG;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CODE_SIGN_FLAGS = "--keychain $(HOME)/Library/Keychains/login.keychain-db";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Replica/include";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4B085D1860C09C0999170CB7 /* Build configuration list for PBXProject "Locdoc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA50C8F7D91F358DD4D8AD3B /* Debug */,
+				1494DEE4C831DA44F79BCEFE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4B62FA6ABE332815E22CCB1D /* Build configuration list for PBXNativeTarget "LocdocRecent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				37C403740D14326FDC649A8D /* Debug */,
+				7EEDE9F15BC7C73344C31C3D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7E8F65CD35C323916A45EE80 /* Build configuration list for PBXNativeTarget "Locdoc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DAF012B811D110467C155F33 /* Debug */,
+				C1A379F014C3E56B069D2DB0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9FACCB58F9A6F594472E90A1 /* Build configuration list for PBXNativeTarget "LocdocTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CF8973A3E754711A3A4EF87D /* Debug */,
+				5486A45ED5BA8F6EC1BF9590 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A87E4F678C0ACBCDE92C4EFA /* Project object */;
+}

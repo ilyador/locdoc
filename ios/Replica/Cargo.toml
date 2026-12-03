@@ -1,0 +1,21 @@
+[package]
+name = "locdoc-replica"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+yrs = "=0.28.0"
+ropey = { version = "1.6", default-features = false, features = ["simd"] }
+serde_json = "1"
+regex = "1"
+pulldown-cmark = { version = "0.13", default-features = false }
+
+# Yrs counts UTF-16 units while seeking through text blocks. Unoptimized
+# iterator code dominates typing in long scripts. Keep debug symbols, checks
+# and assertions, but exercise the optimized path on development devices too.
+[profile.dev]
+opt-level = 2

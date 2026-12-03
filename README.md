@@ -5,6 +5,8 @@
 
 A small, self-hosted Markdown and Fountain editor over real files. Write in your browser or your desktop editor, and share documents or folders without accounts.
 
+[Native iPhone app and build instructions](ios/README.md)
+
 <img src="assets/readme/collaboration.png" width="1600" alt="Two guests edit a shared Markdown plan beside the owner: their named cursors, a selection, presence avatars in the header and an open comment thread under the passage it discusses.">
 
 <sub>Two link guests edit with the owner. Their cursors and avatars show live, and the comment thread is stored in the Markdown file as plain <code>[[comment(…)]]</code> records.</sub>

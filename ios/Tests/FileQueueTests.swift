@@ -1,0 +1,98 @@
+import XCTest
+
+@testable import Locdoc
+
+final class FileQueueTests: XCTestCase {
+    private func file(_ id: String, _ path: String) -> Entry {
+        Entry(.empty(id: id, path: path, state: ""))
+    }
+
+    func testReopenMoveDeleteRestoreAndReplacementAtSameName() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = file("first", "draft.md")
+        let queue = FileQueue(directory: root)
+        try await queue.enqueue(kind: "move-file", entry: original, path: "final.md", entries: [original])
+        let reopened = FileQueue(directory: root)
+        let moved = try await reopened.project([original])
+        XCTAssertEqual(moved.map(\.path), ["final.md"])
+        try await reopened.enqueue(kind: "delete-file", entry: moved.first, path: "final.md", entries: moved)
+        let deleted = try await queue.project([original])
+        XCTAssertTrue(deleted.isEmpty)
+        let items = try await queue.items()
+        let deletion = try XCTUnwrap(items.first { $0.deletedPath == "final.md" })
+        try await queue.enqueue(kind: "restore", entry: nil, path: "final.md", entries: [], trashID: deletion.id)
+        let restored = try await reopened.project([original])
+        XCTAssertEqual(restored, moved)
+        let replacement = file("second", "draft.md")
+        let projected = try await reopened.project([replacement])
+        XCTAssertTrue(projected.contains(replacement))
+    }
+
+    @MainActor
+    func testCollisionMovesOnlyTheDraftAndFreezesCancellationWithItsTarget() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        let local = try await SyncSession.create(path: "Taken.md", directory: root)
+        let other = file("other", local.path)
+        let rows = [other, Entry(local)]
+        try await queue.enqueue(kind: "move-file", entry: rows[1], path: "Free.md", entries: rows)
+        let projected = try await queue.project(rows)
+        XCTAssertEqual(projected.map(\.path), ["Taken.md", "Free.md"])
+        let store = SyncStore(directory: root)
+        let saved = try await store.creation(local.id)
+        let original = try XCTUnwrap(saved)
+        let alternate = try await queue.alternative(for: local.id, from: local.path)
+        var next = original
+        next.earlier.append(original.request)
+        next.request = try XCTUnwrap(alternate)
+        try await queue.redirect(local.id, from: original, to: next)
+        let move = try XCTUnwrap(next.request.moves.first)
+        do {
+            try await FileQueue(directory: root).cancel(id: move)
+            XCTFail("A frozen creation still depends on this target")
+        } catch is SyncFailure {}
+        try await store.discard(local.id, revision: nil, creation: next)
+        try await queue.cancel(id: move)
+        let pending = try await queue.hasPending()
+        XCTAssertFalse(pending)
+    }
+
+    func testPendingFolderUsesReceiptIdentityAndCannotMoveIntoItself() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        try await queue.enqueue(kind: "create-folder", entry: nil, path: "A", entries: [])
+        let rows = try await queue.project([file("one", "A/Page.md"), file("two", "AB/Other.md")])
+        let folder = try XCTUnwrap(rows.first(where: \.folder))
+        let commands = try await queue.items()
+        XCTAssertEqual(folder.identity, "new." + (try XCTUnwrap(commands.first)).id)
+        do {
+            try await queue.enqueue(kind: "move-folder", entry: folder, path: "A/Inside", entries: rows)
+            XCTFail("A folder cannot contain itself")
+        } catch is SyncFailure {}
+        try await queue.enqueue(kind: "move-folder", entry: folder, path: "B", entries: rows)
+        let moved = try await queue.project(rows)
+        XCTAssertEqual(moved.map(\.path), ["B/Page.md", "AB/Other.md", "B"])
+        let queued = try await queue.items()
+        try await queue.cancel(id: XCTUnwrap(queued.last).id)
+        let unchanged = try await queue.project(rows)
+        XCTAssertEqual(unchanged, rows)
+    }
+
+    func testPendingFolderDeletionKeepsUnexpectedChildrenVisible() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        try await queue.enqueue(kind: "create-folder", entry: nil, path: "Notes", entries: [])
+        let rows = try await queue.project([file("a", "Notes/A.md")])
+        let folder = try XCTUnwrap(rows.first(where: \.folder))
+        try await queue.enqueue(kind: "delete-folder", entry: folder, path: folder.path, entries: rows)
+        let before = try await queue.project(rows)
+        XCTAssertTrue(before.isEmpty)
+        let changed = rows + [file("b", "Notes/B.md")]
+        let after = try await queue.project(changed)
+        XCTAssertEqual(after, changed)
+    }
+}

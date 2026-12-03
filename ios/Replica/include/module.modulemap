@@ -1,0 +1,4 @@
+module CReplica {
+    header "Replica.h"
+    export *
+}
