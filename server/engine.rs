@@ -10,6 +10,7 @@ pub(super) struct DocumentEngine {
     pending_updates: Arc<Mutex<Vec<Vec<u8>>>>,
     pending_media: HashSet<String>,
     pending_metadata: HashMap<String, Value>,
+    pending_resolution: Option<[String; 3]>,
     published_projection: Option<u8>,
     journal: save::Journal,
     usage: Option<usize>,
@@ -623,6 +624,7 @@ impl Store {
                 usage: None,
                 pending_media: HashSet::new(),
                 pending_metadata: HashMap::new(),
+                pending_resolution: None,
                 published_projection: None,
                 incarnation,
             },
@@ -1243,9 +1245,16 @@ impl Store {
                 ],
             )?;
         }
+        if let Some(receipt) = &r.engine.pending_resolution {
+            tx.execute(
+                "INSERT INTO comment_resolutions(thread,guest,request) VALUES(?,?,?)",
+                rusqlite::params_from_iter(receipt),
+            )?;
+        }
         self.commit_media_references(&tx, d, &current_references, &r.engine.pending_media)?;
         tx.commit()?;
         r.engine.pending_metadata.clear();
+        r.engine.pending_resolution = None;
         r.engine.pending_media.clear();
         r.engine.journal.committed(checkpoint, &pending);
         r.engine.state.committed();
@@ -1517,6 +1526,49 @@ impl Room {
         media: HashSet<String>,
         command: impl FnOnce(&Room) -> Vec<Value>,
     ) -> Result<Vec<Value>> {
+        self.begin_edit(store, document)?;
+        let rows = command(self);
+        self.accept(store, document, &rows, media)?;
+        self.reconcile(store, document)?;
+        Ok(rows)
+    }
+
+    // A lost response can be retried long after another participant has
+    // reopened the thread. Return its current state without applying the
+    // old decision again. Keep receipts outside the frequently read JSON.
+    pub(super) fn resolve_once(
+        &mut self,
+        store: &Store,
+        document: &Document,
+        mut row: Value,
+        guest: &str,
+        request: uuid::Uuid,
+        resolved: bool,
+    ) -> Result<Value> {
+        self.begin_edit(store, document)?;
+        let thread = row["id"]
+            .as_str()
+            .ok_or_else(|| bad("Invalid comment metadata."))?;
+        let receipt = [thread.to_owned(), guest.to_owned(), request.to_string()];
+        let query = "SELECT EXISTS(SELECT 1 FROM comment_resolutions WHERE thread=? AND guest=? AND request=?)";
+        let applied: bool = store.db.lock().unwrap().query_row(
+            query,
+            rusqlite::params_from_iter(&receipt),
+            |row| row.get(0),
+        )?;
+        if applied {
+            return Ok(row);
+        }
+        row["resolved"] = json!(resolved);
+        // begin_edit drains any earlier command. On failure both pieces
+        // remain pending until the same SQLite transaction succeeds.
+        self.engine.pending_resolution = Some(receipt);
+        self.accept(store, document, std::slice::from_ref(&row), HashSet::new())?;
+        self.reconcile(store, document)?;
+        Ok(row)
+    }
+
+    fn begin_edit(&mut self, store: &Store, document: &Document) -> Result<()> {
         self.ensure_committed(store, document)?;
         if self.conflicted() {
             return Err(ApiError(
@@ -1524,10 +1576,7 @@ impl Room {
                 "This document needs owner recovery. Your draft is kept here.".into(),
             ));
         }
-        let rows = command(self);
-        self.accept(store, document, &rows, media)?;
-        self.reconcile(store, document)?;
-        Ok(rows)
+        Ok(())
     }
 
     /// Readers can use a durable accepted source while a file projection is

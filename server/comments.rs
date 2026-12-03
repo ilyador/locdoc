@@ -1,59 +1,12 @@
 //! Markdown is the canonical comment body/thread store. SQLite retains only
 //! stable identity, selected-passage anchors, timestamps and resolution state.
 //! Every source edit uses the same CRDT + durable projection as normal writing.
+use super::comment_records::{MessageText, Thread, parse, valid};
 use super::markdown::parser;
 use super::*;
-use std::{ops::Range, sync::LazyLock};
+use std::ops::Range;
 use yrs::{Assoc, IndexedSequence, StickyIndex};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct MessageText {
-    name: String,
-    body: String,
-}
-#[derive(Debug)]
-struct Thread {
-    from: usize,
-    to: usize,
-    messages: Vec<MessageText>,
-}
-static PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r"\[\[comment\(((?:\\[^\r\n]|[^\\)\r\n])*)\):[ \t]*((?:\\[^\r\n]|[^\\\r\n])*?)\]\]",
-    )
-    .unwrap()
-});
-
-fn decode(s: &str) -> String {
-    let mut out = String::new();
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(&next) = chars.peek()
-        {
-            match next {
-                'n' => {
-                    out.push('\n');
-                    chars.next();
-                    continue;
-                }
-                'r' => {
-                    out.push('\r');
-                    chars.next();
-                    continue;
-                }
-                '\\' | ')' | ']' => {
-                    out.push(next);
-                    chars.next();
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        out.push(c);
-    }
-    out
-}
 fn encode(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace(')', "\\)")
@@ -68,24 +21,6 @@ fn record(name: &str, body: &str) -> String {
         encode(body.trim())
     )
 }
-fn valid(body: &str, name: &str) -> bool {
-    !body.trim().is_empty()
-        && body.chars().count() <= 4000
-        && !name.trim().is_empty()
-        && name.chars().count() <= 60
-        && !name.chars().any(char::is_control)
-}
-fn line_breaks(source: &str) -> usize {
-    let mut count = 0;
-    let mut carriage_return = false;
-    for c in source.chars() {
-        if c == '\r' || (c == '\n' && !carriage_return) {
-            count += 1;
-        }
-        carriage_return = c == '\r';
-    }
-    count
-}
 /// Whether the document at `path` is plain text, whose records follow no
 /// Markdown rules.
 pub(super) fn plain(path: &str) -> bool {
@@ -93,74 +28,6 @@ pub(super) fn plain(path: &str) -> bool {
         documents::format(path),
         Some(documents::Format::Text | documents::Format::Ink)
     )
-}
-fn parse(source: &str, plain: bool) -> Vec<Thread> {
-    if !source.contains("[[comment(") {
-        return Vec::new();
-    }
-    // Plain text has no code, HTML or links: only an escape keeps a record
-    // literal there.
-    let code: Vec<Range<usize>> = if plain {
-        Vec::new()
-    } else {
-        parser(source)
-            .into_offset_iter()
-            .filter_map(|(event, range)| {
-                matches!(
-                    event,
-                    pulldown_cmark::Event::Code(_)
-                        | pulldown_cmark::Event::Html(_)
-                        | pulldown_cmark::Event::InlineHtml(_)
-                        | pulldown_cmark::Event::Start(
-                            pulldown_cmark::Tag::CodeBlock(_)
-                                | pulldown_cmark::Tag::HtmlBlock
-                                | pulldown_cmark::Tag::Link { .. }
-                                | pulldown_cmark::Tag::Image { .. }
-                        )
-                )
-                .then_some(range)
-            })
-            .collect()
-    };
-    let mut threads: Vec<Thread> = Vec::new();
-    for c in PATTERN.captures_iter(source) {
-        let m = c.get(0).unwrap();
-        let escaped = source[..m.start()]
-            .chars()
-            .rev()
-            .take_while(|&c| c == '\\')
-            .count()
-            % 2
-            == 1;
-        if escaped
-            || code.iter().any(|r| {
-                r.contains(&m.start())
-                    && !threads.iter().any(|t| t.from <= r.start && r.start < t.to)
-            })
-        {
-            continue;
-        }
-        let name = decode(&c[1]).trim().to_string();
-        let body = decode(&c[2]).trim().to_string();
-        if !valid(&body, &name) {
-            continue;
-        }
-        let message = MessageText { name, body };
-        if let Some(t) = threads.last_mut() {
-            let gap = &source[t.to..m.start()];
-            if gap.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) && line_breaks(gap) <= 1 {
-                t.to = m.end();
-                t.messages.push(message);
-                continue;
-            }
-        }
-        threads.push(Thread {
-            from: m.start(),
-            to: m.end(),
-            messages: vec![message],
-        });
-    }
-    threads
 }
 pub(super) fn reading_source(source: &str) -> String {
     reading(source, false)
@@ -1632,7 +1499,19 @@ pub(super) fn edit_payload(
         if !owner && !editor && c["guest"] != guest {
             return Err(denied());
         }
-        c["resolved"] = json!(resolved);
+        // A combined reply and resolution already has a reply receipt.
+        if b.body.is_none()
+            && let Some(request) = &b.request_id
+        {
+            let request =
+                uuid::Uuid::parse_str(request).map_err(|_| bad("Invalid resolution request."))?;
+            let current = r.resolve_once(s, d, c, guest, request, resolved)?;
+            return Ok(browser_auth::comment_value(
+                current,
+                owner || editor,
+                Some(guest),
+            ));
+        }
     }
     if let Some(body) = b.body {
         let name = b.name.unwrap_or_default();
@@ -1702,6 +1581,9 @@ pub(super) fn edit_payload(
             requests.push(json!({"id":request,"guest":guest}));
         }
         c["replyRequests"] = json!(requests);
+    }
+    if let Some(resolved) = b.resolved {
+        c["resolved"] = json!(resolved);
     }
     let values = r.edit(s, d, |room| {
         if let Some((at, encoded)) = insertion {

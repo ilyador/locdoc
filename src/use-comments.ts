@@ -115,11 +115,14 @@ export function useComments(
       anchor?: unknown;
     },
   ) => {
-    let requestId: string | undefined;
+    let requestId: string;
     if (data.body !== undefined) {
       if (requests.current.get(id)?.body !== data.body)
         requests.current.set(id, { body: data.body, id: crypto.randomUUID() });
       requestId = requests.current.get(id)!.id;
+    } else {
+      // Offline replay must carry the same ID as the first attempt.
+      requestId = crypto.randomUUID();
     }
     const result = await api<Comment>(
       endpoint(`/comments${id ? `/${id}` : ""}`),

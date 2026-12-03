@@ -1154,3 +1154,73 @@ async fn aborted_comment_metadata_never_leaks_source_and_retry_is_idempotent_aft
         expected
     );
 }
+
+#[test]
+fn resolution_retry_survives_failed_commit_restart_and_an_intervening_reopen() {
+    let (directory, store, document, room) = fixture("Text[[comment(Sam): Review]]");
+    let mut guard = room.lock().unwrap();
+    let rows = comments::list_payload(&store, &document, &mut guard, true, None).unwrap();
+    let id = rows["comments"][0]["id"].as_str().unwrap().to_owned();
+    let resolve = json!({"resolved":true,"requestId":uuid::Uuid::new_v4().to_string()});
+    let edit = |s: &Store, r: &mut Room, body: Value, guest: &str| {
+        comments::edit_payload(
+            s,
+            &document,
+            r,
+            id.clone(),
+            serde_json::from_value(body).unwrap(),
+            guest,
+            (true, true),
+        )
+    };
+    store.db.lock().unwrap().execute_batch(
+        "CREATE TRIGGER fail_resolution BEFORE INSERT ON comments BEGIN SELECT RAISE(ABORT,'outage'); END;"
+    ).unwrap();
+    assert!(edit(&store, &mut guard, resolve.clone(), "phone").is_err());
+    store
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER fail_resolution")
+        .unwrap();
+    guard.ensure_committed(&store, &document).unwrap();
+    assert_eq!(
+        comments::list_payload(&store, &document, &mut guard, true, None).unwrap()["comments"][0]["resolved"],
+        true
+    );
+    assert_eq!(
+        edit(&store, &mut guard, json!({"resolved":false}), "desktop").unwrap()["resolved"],
+        false
+    );
+    drop(guard);
+    drop(room);
+    drop(store);
+    let reopened = Store::open(
+        directory.path().join("docs"),
+        directory.path().join("state"),
+        "http://localhost:3477".into(),
+    )
+    .unwrap();
+    reopened.recover_pending().unwrap();
+    let room = reopened.room(&document).unwrap();
+    let mut guard = room.lock().unwrap();
+    assert_eq!(
+        edit(&reopened, &mut guard, resolve.clone(), "phone").unwrap()["resolved"],
+        false
+    );
+    assert_eq!(
+        edit(&reopened, &mut guard, resolve, "other").unwrap()["resolved"],
+        true
+    );
+    let combined = json!({"body":"Done","name":"Sam","resolved":true,"requestId":uuid::Uuid::new_v4().to_string()});
+    edit(&reopened, &mut guard, combined.clone(), "phone").unwrap();
+    edit(&reopened, &mut guard, json!({"resolved":false}), "desktop").unwrap();
+    let retry = edit(&reopened, &mut guard, combined, "phone").unwrap();
+    assert_eq!(retry["resolved"], false);
+    let listing = comments::list_payload(&reopened, &document, &mut guard, true, None).unwrap();
+    assert_eq!(listing["comments"][0]["resolved"], false);
+    assert_eq!(
+        listing["comments"][0]["replies"].as_array().unwrap().len(),
+        1
+    );
+}

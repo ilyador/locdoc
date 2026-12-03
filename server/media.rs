@@ -1,6 +1,10 @@
 //! Uploads, attachment serving and the owner's font library.
 use super::*;
 
+pub(super) fn attachment_depth(path: &str) -> usize {
+    Path::new(path).parent().unwrap().components().count()
+}
+
 pub(super) async fn upload(
     State(s): State<App>,
     AxPath(id): AxPath<String>,
@@ -97,7 +101,7 @@ fn upload_payload(
         kind.extension()
     );
     let full = s.root.join(&rel);
-    let depth = Path::new(&d.path).parent().unwrap().components().count();
+    let depth = attachment_depth(&d.path);
     let reference = format!("{}{rel}", "../".repeat(depth));
     let room = s.room(&d)?;
     let content = room_text(&room.lock().unwrap());
@@ -331,57 +335,16 @@ pub(super) fn offline_media(s: &Store, d: &Document, content: &str, owner: bool)
     files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     json!(files)
 }
-/// Whether the editor previews a media reference as a local file: a relative
-/// path, never a URL with a scheme (`https:`, `data:` or a drive letter), an
-/// absolute path or a fragment. `isLocalMediaPath` in src/markdown-media.ts
-/// is the same rule; test/fixtures/media-references.json holds both.
-pub(super) fn local_reference(reference: &str) -> bool {
-    let scheme = reference.split_once(':').is_some_and(|(scheme, _)| {
-        let mut characters = scheme.chars();
-        characters
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic())
-            && characters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    });
-    !reference.is_empty() && !scheme && !reference.starts_with(['/', '#'])
-}
-/// The media references of Markdown source that the editor previews: inline
-/// images with a local destination, outside tables and inline links
-/// (`[label](destination)`), and not part of the description of an image it
-/// previews. Reference-style and linked images stay source text there.
-/// `previewedImage` in src/markdown-media.ts is the same rule, and
-/// test/fixtures/media-references.json holds both. The source is parsed as
-/// `Store::references` parses it, so each is a reference the document serves.
+pub(super) use markdown::local_reference;
+
 pub(super) fn previewed(content: &str) -> HashSet<String> {
-    use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
-    let mut previewed = HashSet::new();
-    // Whether each open table, link or image keeps the images inside it from
-    // previewing, as a table, an inline link and a previewed image do.
-    let mut open: Vec<bool> = Vec::new();
-    for event in markdown::parser(&comments::reading_source(content)) {
-        match event {
-            Event::Start(Tag::Table(_)) => open.push(true),
-            Event::Start(Tag::Link { link_type, .. }) => open.push(link_type == LinkType::Inline),
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                ..
-            }) => {
-                let shown = link_type == LinkType::Inline
-                    && !open.contains(&true)
-                    && local_reference(&dest_url);
-                if shown {
-                    previewed.insert(dest_url.to_string());
-                }
-                open.push(shown);
-            }
-            Event::End(TagEnd::Table | TagEnd::Link | TagEnd::Image) => {
-                open.pop();
-            }
-            _ => {}
+    let mut images = HashSet::new();
+    markdown::preview(&comments::reading_source(content), |_, kind, value| {
+        if matches!(kind, markdown::Preview::Image) {
+            images.insert(value.to_owned());
         }
-    }
-    previewed
+    });
+    images
 }
 /// Whether a canonical path is in a trash folder: a `.trash`, where other
 /// applications keep deleted files, or Locdoc's own `.locdoc-trash`. Media in

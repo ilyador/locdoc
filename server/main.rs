@@ -1,5 +1,6 @@
 mod actions;
 mod browser_auth;
+mod comment_records;
 mod comments;
 mod conditional;
 mod disk;
@@ -336,6 +337,8 @@ impl Store {
    CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,expires INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS tickets(hash TEXT PRIMARY KEY,expires INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS comments(id TEXT PRIMARY KEY,doc TEXT NOT NULL,guest TEXT NOT NULL,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS comment_resolutions(thread TEXT NOT NULL,guest TEXT NOT NULL,request TEXT NOT NULL,
+        PRIMARY KEY(thread,guest,request)) WITHOUT ROWID;
    CREATE TABLE IF NOT EXISTS assets(doc TEXT NOT NULL,path TEXT PRIMARY KEY,bytes INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS revisions(id TEXT PRIMARY KEY,doc TEXT NOT NULL,content TEXT NOT NULL,created INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS grants(doc TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(doc,path));
@@ -1077,6 +1080,11 @@ fn document_payload_mode(
         "collaborationEpoch": s.epoch(&d.id)?,
         "mediaToken": if owner { browser_auth::media_token(s, h, &d.id) } else { None }
     });
+    // A shared editor sees only the filename. Offline uploads still need
+    // the number of parent steps to the workspace's .assets directory.
+    if edit && documents::has_media(&d.path) {
+        payload["attachmentDepth"] = json!(media::attachment_depth(&d.path));
+    }
     payload["offlineMedia"] = media::offline_media(s, d, &content, owner);
     if !metadata_only {
         let state = room
