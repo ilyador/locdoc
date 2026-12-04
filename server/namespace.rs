@@ -2845,15 +2845,41 @@ impl Store {
         Ok(to)
     }
 
+    // An interrupted trash move may still complete on the next pass. Do
+    // not seal a cancellation while that outcome is undecided.
+    pub(super) fn with_settled_deletion<T>(
+        &self,
+        path: &str,
+        document: &str,
+        check: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _files = self.document_files.lock().unwrap();
+        if self.pending_entries()?.iter().any(|movement| {
+            movement.source == path || movement.document.as_deref() == Some(document)
+        }) {
+            return Err(pending_entry());
+        }
+        check()
+    }
+
     /// Move a document's file into the trash. It keeps its id, comments,
     /// history and links, which are suspended until it is restored. Edits
     /// accepted but not yet projected stay durable and reach the file once
     /// it is back. Returns the trash item.
     pub(super) fn trash_document(&self, id: &str) -> Result<String> {
+        self.trash_document_checked(id, None, |_| Ok(()))
+    }
+    pub(super) fn trash_document_checked(
+        &self,
+        id: &str,
+        operation: Option<&str>,
+        check: impl FnOnce(&Document) -> Result<()>,
+    ) -> Result<String> {
         let _files = self.document_files.lock().unwrap();
         self.finish_pending_path(&self.doc(id)?.path)?;
         let unplaced = self.reconcile(Pass::Discover)?;
         let document = self.doc(id)?;
+        check(&document)?;
         if unplaced.contains(&document.id) {
             return Err(busy_entry());
         }
@@ -2902,7 +2928,7 @@ impl Store {
             room.ensure_committed(self, &document)?;
             live.push(room);
         }
-        let closed = self.trash_entry(&movement, &source)?;
+        let closed = self.trash_entry(&movement, &source, operation)?;
         // Their sockets close as a retired document's do. A room one of them
         // still holds belongs to the incarnation the delete ended, so it
         // never accepts again, even after a restore.
@@ -2921,11 +2947,12 @@ impl Store {
     /// and its MCP folder grants are suspended until it is restored.
     /// Returns the trash item.
     pub(super) fn trash_folder(&self, input: &str) -> Result<String> {
-        self.trash_folder_checked(input, |_, _| Ok(()))
+        self.trash_folder_checked(input, None, |_, _| Ok(()))
     }
     pub(super) fn trash_folder_checked(
         &self,
         input: &str,
+        operation: Option<&str>,
         check: impl FnOnce(&fs::Metadata, &[Document]) -> Result<()>,
     ) -> Result<String> {
         let _files = self.document_files.lock().unwrap();
@@ -2963,7 +2990,7 @@ impl Store {
             room.ensure_committed(self, document.unwrap())?;
             live.push((id, room));
         }
-        let closed = self.trash_entry(&movement, &source)?;
+        let closed = self.trash_entry(&movement, &source, operation)?;
         // A document whose file left the folder first was not deleted.
         for (_, room) in live.iter().filter(|(id, _)| closed.contains(id)) {
             let _ = room.tx.send(vec![126]);
@@ -3094,12 +3121,18 @@ impl Store {
 
     /// The shared steps of a delete: the item's own folder in the trash,
     /// durable before the journal, then the rename and its commit.
-    fn trash_entry(&self, movement: &EntryMove, source: &Path) -> Result<Vec<String>> {
+    fn trash_entry(
+        &self,
+        movement: &EntryMove,
+        source: &Path,
+        operation: Option<&str>,
+    ) -> Result<Vec<String>> {
         self.rehearse(movement)?;
         let folder = self.safe(&format!("{TRASH}/{}", movement.id), true)?;
-        fs::create_dir_all(&folder)?;
-        let prepared =
-            disk::sync_directories(&folder, &self.root).and_then(|()| self.journal_entry(movement));
+        fs::create_dir_all(folder.parent().unwrap())?;
+        fs::create_dir(&folder)?;
+        let prepared = disk::sync_directories(&folder, &self.root)
+            .and_then(|()| self.journal_entry_for(movement, operation));
         if let Err(error) = prepared {
             let _ = fs::remove_dir(&folder);
             return Err(error);
@@ -3187,7 +3220,13 @@ impl Store {
     }
 
     fn journal_entry(&self, movement: &EntryMove) -> Result<()> {
-        self.db.lock().unwrap().execute(
+        self.journal_entry_for(movement, None)
+    }
+
+    fn journal_entry_for(&self, movement: &EntryMove, operation: Option<&str>) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        tx.execute(
             "INSERT INTO entry_moves(id,action,kind,document,source,destination,device,inode,born)
              VALUES(?,?,?,?,?,?,?,?,?)",
             params![
@@ -3202,6 +3241,10 @@ impl Store {
                 movement.born
             ],
         )?;
+        if let Some(operation) = operation {
+            offline::bind_deletion(&tx, operation, &movement.id)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -3342,6 +3385,9 @@ impl Store {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         let closed = self.apply_entry(&tx, movement, true)?;
+        if movement.action == Action::Trash {
+            offline::finish_deletion(&tx, &movement.id)?;
+        }
         tx.execute("DELETE FROM entry_moves WHERE id=?", [&movement.id])?;
         tx.commit()?;
         drop(db);

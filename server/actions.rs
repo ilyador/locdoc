@@ -46,9 +46,10 @@ pub(super) fn items(s: &Store) -> Result<Vec<TrashItem>> {
 }
 
 fn find(s: &Store, id: &str) -> Result<TrashItem> {
-    s.db.lock()
-        .unwrap()
-        .query_row(&format!("{ITEMS} WHERE t.id=?"), [id], item)
+    find_in(&s.db.lock().unwrap(), id)
+}
+pub(super) fn find_in(db: &Connection, id: &str) -> Result<TrashItem> {
+    db.query_row(&format!("{ITEMS} WHERE t.id=?"), [id], item)
         .optional()?
         .ok_or_else(|| {
             ApiError(

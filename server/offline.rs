@@ -6,7 +6,10 @@ use super::*;
 pub(super) fn migrate(db: &Connection) -> Result<String> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS offline_operations(
-        id TEXT PRIMARY KEY, request TEXT NOT NULL, result TEXT, created INTEGER NOT NULL);",
+        id TEXT PRIMARY KEY, request TEXT NOT NULL, result TEXT, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS offline_deletions(
+        trash TEXT PRIMARY KEY REFERENCES entry_moves(id) ON DELETE CASCADE,
+        operation TEXT NOT NULL UNIQUE REFERENCES offline_operations(id));",
     )?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS offline_workspace(id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL);")?;
     db.execute(
@@ -20,7 +23,7 @@ pub(super) fn migrate(db: &Connection) -> Result<String> {
     )?)
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 pub(super) struct FileCommand {
     id: String,
     kind: String,
@@ -76,6 +79,147 @@ pub(super) async fn file(
     .await
 }
 
+// Serialize against the original dispatch even when the phone lost its
+// response. Undo must never issue a delete just to find out whether it ran.
+pub(super) async fn undo(
+    State(s): State<App>,
+    _owner: security::Owner,
+    Json(command): Json<FileCommand>,
+) -> Result<Json<Value>> {
+    if uuid::Uuid::parse_str(&command.id).is_err()
+        || !matches!(command.kind.as_str(), "delete-file" | "delete-folder")
+    {
+        return Err(bad("Choose a deletion to undo."));
+    }
+    doc_job(s, format!("offline:{}", command.id), move |s| {
+        s.with_settled_deletion(&command.from, &command.document, || {
+            undo_delete(s, &command)
+        })
+        .map(Json)
+    })
+    .await
+}
+
+fn undo_delete(s: &Store, command: &FileCommand) -> Result<Value> {
+    let (known, result) = previous(s, command)?;
+    if let Some(result) = result {
+        return Ok(result);
+    }
+    // A pre-upgrade interrupted request has no stable trash ID. If
+    // the reviewed item is also gone, only the owner can decide.
+    if known {
+        let still_active = if command.kind == "delete-file" {
+            s.doc(&command.document).is_ok()
+        } else {
+            let expected = expected_identity(s, command)?;
+            identity(s, &command.from, false).ok().as_ref() == Some(&expected)
+        };
+        if !still_active {
+            return Err(conflict(
+                "This deletion is uncertain. Review Recently deleted.",
+            ));
+        }
+    }
+    let result = json!({"ok":true,"cancelled":true});
+    // Seal the UUID in one write, including when Undo beat the original
+    // request to the queue. Any late dispatch will replay this same answer.
+    s.db.lock().unwrap().execute(
+        "INSERT INTO offline_operations(id,request,result,created) VALUES(?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET result=excluded.result WHERE offline_operations.result IS NULL",
+        params![command.id, serde_json::to_string(command).map_err(|_| bad("Cannot encode the offline operation."))?, result.to_string(), now()],
+    )?;
+    Ok(result)
+}
+
+// Bind only an actual journaled move. Dropping its intent drops the binding.
+// A successful settlement saves its exact receipt before a restore can
+// consume the trash item, even after a crash or a lost HTTP response.
+pub(super) fn bind_deletion(db: &Connection, operation: &str, trash: &str) -> Result<()> {
+    let bound = db.execute(
+        "INSERT INTO offline_deletions(trash,operation)
+         SELECT ?,id FROM offline_operations WHERE id=? AND result IS NULL",
+        params![trash, operation],
+    )?;
+    if bound != 1 {
+        return Err(conflict(
+            "This deletion has already settled. Refresh and retry.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn finish_deletion(db: &Connection, trash: &str) -> Result<()> {
+    let operation: Option<String> = db
+        .query_row(
+            "SELECT operation FROM offline_deletions WHERE trash=?",
+            [trash],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(operation) = operation {
+        let item = actions::find_in(db, trash)?;
+        db.execute(
+            "UPDATE offline_operations SET result=? WHERE id=?",
+            params![json!({"ok":true,"trash":item}).to_string(), operation],
+        )?;
+    }
+    Ok(())
+}
+
+fn operation(s: &Store, id: &str) -> Result<Option<(FileCommand, Option<Value>)>> {
+    let row: Option<(String, Option<String>)> =
+        s.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT request,result FROM offline_operations WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+    row.map(|(request, result)| {
+        let command = serde_json::from_str(&request)
+            .map_err(|_| conflict("The saved operation request cannot be read."))?;
+        let receipt = confirmed(&command, result)?;
+        Ok((command, receipt))
+    })
+    .transpose()
+}
+
+fn previous(s: &Store, command: &FileCommand) -> Result<(bool, Option<Value>)> {
+    let Some((kept, result)) = operation(s, &command.id)? else {
+        return Ok((false, None));
+    };
+    if kept != *command {
+        return Err(conflict(
+            "This operation identity was already used. Your local changes are retained.",
+        ));
+    }
+    Ok((true, result))
+}
+
+fn confirmed(command: &FileCommand, result: Option<String>) -> Result<Option<Value>> {
+    let kind = match command.kind.as_str() {
+        "delete-file" => Some("document"),
+        "delete-folder" => Some("folder"),
+        _ => None,
+    };
+    if let Some(result) = result {
+        let value: Value = serde_json::from_str(&result)
+            .map_err(|_| conflict("The saved operation receipt cannot be read."))?;
+        // Older servers could record a containing folder for a file deletion.
+        if let Some(kind) = kind
+            && value["cancelled"] != true
+            && (value["trash"]["kind"] != kind || value["trash"]["path"] != command.from)
+        {
+            return Err(conflict(
+                "This deletion differs from the request. Review Recently deleted.",
+            ));
+        }
+        return Ok(Some(value));
+    }
+    Ok(None)
+}
+
 fn execute(s: &Store, command: FileCommand) -> Result<Value> {
     if !matches!(
         command.kind.as_str(),
@@ -89,28 +233,13 @@ fn execute(s: &Store, command: FileCommand) -> Result<Value> {
     ) {
         return Err(bad("Unknown offline file operation."));
     }
-    let request =
-        serde_json::to_string(&command).map_err(|_| bad("Cannot encode the offline operation."))?;
-    let previous: Option<(String, Option<String>)> =
-        s.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT request,result FROM offline_operations WHERE id=?",
-                [&command.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-    if let Some((kept, result)) = previous {
-        if kept != request {
-            return Err(conflict(
-                "This operation identity was already used. Your local changes are retained.",
-            ));
-        }
-        if let Some(result) = result {
-            return serde_json::from_str(&result)
-                .map_err(|_| conflict("The saved operation receipt cannot be read."));
-        }
-    } else {
+    let (known, result) = previous(s, &command)?;
+    if let Some(result) = result {
+        return Ok(result);
+    }
+    if !known {
+        let request = serde_json::to_string(&command)
+            .map_err(|_| bad("Cannot encode the offline operation."))?;
         if command.kind == "create-file"
             && s.db
                 .lock()
@@ -130,14 +259,21 @@ fn execute(s: &Store, command: FileCommand) -> Result<Value> {
             params![command.id, request, now()],
         )?;
     }
+    if matches!(command.kind.as_str(), "delete-file" | "delete-folder") {
+        // Discovery under the namespace lock can settle the original intent
+        // after our initial read. Its committed receipt then wins even when
+        // the source has disappeared or another device restored it.
+        let attempt = delete(s, &command);
+        if let Some(receipt) = previous(s, &command)?.1 {
+            return Ok(receipt);
+        }
+        attempt?;
+        return Err(conflict("Missing deletion receipt."));
+    }
     let result = apply(s, &command)?;
     s.db.lock().unwrap().execute(
         "UPDATE offline_operations SET result=? WHERE id=?",
-        params![
-            serde_json::to_string(&result)
-                .map_err(|_| bad("Cannot encode the offline receipt."))?,
-            command.id
-        ],
+        params![result.to_string(), command.id],
     )?;
     Ok(result)
 }
@@ -186,13 +322,48 @@ fn expected_identity(s: &Store, command: &FileCommand) -> Result<String> {
     }
     Ok(command.identity.clone())
 }
-fn deleted(s: &Store, trash: &str) -> Result<Value> {
-    let item = actions::items(s)?
-        .into_iter()
-        .find(|item| item.id == trash)
-        .ok_or_else(|| conflict("This deleted item is no longer available."))?;
-    Ok(json!({"ok":true,"trash":item}))
+fn delete(s: &Store, command: &FileCommand) -> Result<()> {
+    match command.kind.as_str() {
+        "delete-file" => {
+            if actions::holding(s, &command.document)?.is_some() {
+                return Err(conflict(
+                    "This document was deleted elsewhere. Review Recently deleted.",
+                ));
+            }
+            s.trash_document_checked(&command.document, Some(&command.id), |doc| {
+                if doc.path != command.from {
+                    return Err(conflict("This file moved. Review the pending deletion."));
+                }
+                Ok(())
+            })?;
+            Ok(())
+        }
+        "delete-folder" => {
+            let expected = expected_identity(s, command)?;
+            s.trash_folder_checked(&command.from, Some(&command.id), |metadata, documents| {
+                if metadata_identity(metadata)? != expected {
+                    return Err(conflict("This folder was replaced during the deletion."));
+                }
+                let mut current: Vec<_> = documents
+                    .iter()
+                    .map(|document| document.id.clone())
+                    .collect();
+                current.sort();
+                let mut expected = command.children.clone();
+                expected.sort();
+                if current != expected {
+                    return Err(conflict(
+                        "The folder's documents changed while offline. Review the pending deletion.",
+                    ));
+                }
+                Ok(())
+            })?;
+            Ok(())
+        }
+        _ => Err(bad("Choose a deletion.")),
+    }
 }
+
 fn apply(s: &Store, command: &FileCommand) -> Result<Value> {
     match command.kind.as_str() {
         "create-file" => {
@@ -249,74 +420,22 @@ fn apply(s: &Store, command: &FileCommand) -> Result<Value> {
             }
             Ok(json!({"ok":true,"path":command.path,"identity":expected}))
         }
-        "delete-file" => {
-            if let Some((item, _)) = actions::holding(s, &command.document)? {
-                return Ok(json!({"ok":true,"trash":item}));
-            }
-            let doc = s.doc(&command.document)?;
-            if doc.path != command.from {
-                return Err(conflict("This file moved. Review the pending deletion."));
-            }
-            deleted(s, &s.trash_document(&command.document)?)
-        }
-        "delete-folder" => {
-            let expected = expected_identity(s, command)?;
-            if identity(s, &command.from, false).ok().as_ref() != Some(&expected) {
-                let items = actions::items(s)?;
-                let locations: Vec<(String, String)> =
-                    s.db.lock()
-                        .unwrap()
-                        .prepare("SELECT id,location FROM trash WHERE kind='folder'")?
-                        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                        .collect::<std::result::Result<_, _>>()?;
-                for (id, location) in locations {
-                    if items
-                        .iter()
-                        .any(|item| item.id == id && item.path == command.from)
-                        && identity(s, &location, true).ok().as_ref() == Some(&expected)
-                    {
-                        return deleted(s, &id);
-                    }
-                }
-                return Err(conflict(
-                    "This folder moved or was replaced. Review the pending deletion.",
-                ));
-            }
-            let trash = s.trash_folder_checked(&command.from, |metadata, documents| {
-                if metadata_identity(metadata)? != expected {
-                    return Err(conflict("This folder was replaced during the deletion."));
-                }
-                let mut current: Vec<_> = documents
-                    .iter()
-                    .map(|document| document.id.clone())
-                    .collect();
-                current.sort();
-                let mut expected = command.children.clone();
-                expected.sort();
-                if current != expected {
-                    return Err(conflict(
-                        "The folder's documents changed while offline. Review the pending deletion.",
-                    ));
-                }
-                Ok(())
-            })?;
-            deleted(s, &trash)
-        }
         "restore" => {
-            let target: Option<String> =
-                s.db.lock()
-                    .unwrap()
-                    .query_row(
-                        "SELECT result FROM offline_operations WHERE id=?",
-                        [&command.document],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .flatten();
-            let target = target
-                .and_then(|value| serde_json::from_str::<Value>(&value).ok())
-                .and_then(|v| v["trash"]["id"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| command.document.clone());
+            let target = match operation(s, &command.document)? {
+                None => command.document.clone(),
+                Some((delete, result)) => {
+                    let receipt = result.ok_or_else(|| {
+                        conflict("This deletion has not been confirmed. Review Recently deleted.")
+                    })?;
+                    if receipt["cancelled"] == true {
+                        return Ok(json!({"ok":true,"cancelled":true,"path":delete.from}));
+                    }
+                    receipt["trash"]["id"]
+                        .as_str()
+                        .ok_or_else(|| conflict("This operation was not a deletion."))?
+                        .to_owned()
+                }
+            };
             let (path, documents) = s.restore_trash(&target)?;
             s.recover_restored(&documents);
             Ok(json!({"ok":true,"path":path}))
@@ -459,6 +578,150 @@ mod tests {
         assert_eq!(s.doc(&create.document).unwrap().path, "Moved.md");
     }
     #[test]
+    fn undo_seals_a_delete_before_dispatch_and_matches_the_whole_request() {
+        let (_directory, s) = store();
+        let doc = s.create_document("Note.md").unwrap();
+        let mut delete = command("delete-file", &doc.path);
+        delete.document = doc.id.clone();
+        delete.from = doc.path;
+        let cancelled = undo_delete(&s, &delete).unwrap();
+        assert_eq!(cancelled["cancelled"], true);
+        assert_eq!(execute(&s, delete.clone()).unwrap(), cancelled);
+        assert_eq!(undo_delete(&s, &delete).unwrap(), cancelled);
+        let mut restore = command("restore", "Note.md");
+        restore.document = delete.id.clone();
+        assert_eq!(execute(&s, restore).unwrap()["cancelled"], true);
+        delete.from = "Elsewhere.md".into();
+        assert_eq!(
+            undo_delete(&s, &delete).unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(s.doc(&doc.id).unwrap().path, "Note.md");
+        assert!(actions::items(&s).unwrap().is_empty());
+    }
+
+    #[test]
+    fn queued_delete_checks_the_path_after_discovery_and_can_be_cancelled() {
+        let (_directory, s) = store();
+        let doc = s.create_document("Note.md").unwrap();
+        let mut delete = command("delete-file", &doc.path);
+        delete.document = doc.id.clone();
+        delete.from = doc.path;
+        fs::rename(s.root.join("Note.md"), s.root.join("Moved.md")).unwrap();
+        assert_eq!(
+            execute(&s, delete.clone()).unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(s.doc(&doc.id).unwrap().path, "Moved.md");
+        assert_eq!(undo_delete(&s, &delete).unwrap()["cancelled"], true);
+        fs::rename(s.root.join("Moved.md"), s.root.join("Note.md")).unwrap();
+        assert_eq!(execute(&s, delete).unwrap()["cancelled"], true);
+        assert!(s.root.join("Note.md").is_file());
+    }
+
+    #[test]
+    fn undo_never_adopts_an_independent_deletion_or_a_containing_folder_receipt() {
+        for folder in [false, true] {
+            let (_directory, s) = store();
+            s.create_folder("Folder").unwrap();
+            let doc = s.create_document("Folder/Note.md").unwrap();
+            s.create_document("Folder/Sibling.md").unwrap();
+            let mut delete = command("delete-file", &doc.path);
+            delete.document = doc.id.clone();
+            delete.from = doc.path;
+            let trash = if folder {
+                s.trash_folder("Folder").unwrap()
+            } else {
+                s.trash_document(&doc.id).unwrap()
+            };
+            assert_eq!(
+                execute(&s, delete.clone()).unwrap_err().0,
+                StatusCode::CONFLICT
+            );
+            assert_eq!(
+                undo_delete(&s, &delete).unwrap_err().0,
+                StatusCode::CONFLICT
+            );
+            let mut restore = command("restore", &delete.from);
+            restore.document = delete.id.clone();
+            assert!(execute(&s, restore.clone()).is_err());
+            if folder {
+                // Simulate a pre-upgrade receipt that adopted the parent folder.
+                let legacy = json!({"ok":true,"trash":actions::items(&s).unwrap()[0]}).to_string();
+                s.db.lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE offline_operations SET result=? WHERE id=?",
+                        params![legacy, delete.id],
+                    )
+                    .unwrap();
+                assert!(undo_delete(&s, &delete).is_err());
+                assert!(execute(&s, restore).is_err());
+            }
+            assert_eq!(actions::holding(&s, &doc.id).unwrap().unwrap().0.id, trash);
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_delete_commits_receipt_before_another_device_can_restore() {
+        for retry_first in [false, true] {
+            let (directory, s) = store();
+            let doc = s.create_document("Note.md").unwrap();
+            let mut delete = command("delete-file", &doc.path);
+            delete.document = doc.id.clone();
+            delete.from = doc.path;
+            // The rename and directory sync succeed. Interrupt SQLite settlement.
+            s.db.lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER interrupt_receipt BEFORE UPDATE OF result ON offline_operations
+             BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+                )
+                .unwrap();
+            assert!(execute(&s, delete.clone()).is_err());
+            assert!(!s.root.join("Note.md").exists());
+            assert!(actions::items(&s).unwrap().is_empty());
+            assert!(
+                undo(State(s.clone()), security::Owner, Json(delete.clone()))
+                    .await
+                    .is_err()
+            );
+            let trash: String =
+                s.db.lock()
+                    .unwrap()
+                    .query_row(
+                        "SELECT trash FROM offline_deletions WHERE operation=?",
+                        [&delete.id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+            s.db.lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER interrupt_receipt")
+                .unwrap();
+            drop(s);
+            let s = Store::open(
+                directory.path().join("docs"),
+                directory.path().join("state"),
+                "http://localhost:3477".into(),
+            )
+            .unwrap();
+            // Either the original retry or another device's restore may settle
+            // the move first. Both orders must preserve the receipt after restore.
+            if retry_first {
+                assert_eq!(execute(&s, delete.clone()).unwrap()["trash"]["id"], trash);
+            }
+            s.restore_trash(&trash).unwrap();
+            assert!(actions::items(&s).unwrap().is_empty());
+            let replay = execute(&s, delete.clone()).unwrap();
+            assert_eq!(replay["trash"]["id"], trash);
+            assert_eq!(undo_delete(&s, &delete).unwrap(), replay);
+            assert_eq!(s.doc(&doc.id).unwrap().path, "Note.md");
+            assert!(s.root.join("Note.md").is_file());
+        }
+    }
+
+    #[test]
     fn deletion_is_retryable_and_undo_preserves_text_and_identity() {
         let (_directory, s) = store();
         fs::write(s.root.join("Note.md"), "Keep this source").unwrap();
@@ -467,17 +730,11 @@ mod tests {
         delete.document = doc.id.clone();
         delete.from = doc.path;
         let first = execute(&s, delete.clone()).unwrap();
-        s.db.lock()
-            .unwrap()
-            .execute(
-                "UPDATE offline_operations SET result=NULL WHERE id=?",
-                [&delete.id],
-            )
-            .unwrap();
         assert_eq!(
-            execute(&s, delete.clone()).unwrap()["trash"]["id"],
+            undo_delete(&s, &delete).unwrap()["trash"]["id"],
             first["trash"]["id"]
         );
+        assert_eq!(execute(&s, delete.clone()).unwrap(), first);
         let mut restore = command("restore", "Note.md");
         restore.document = delete.id;
         execute(&s, restore).unwrap();
@@ -507,13 +764,6 @@ mod tests {
         reviewed.identity = remove.identity;
         reviewed.children = vec![new_doc.id];
         let deleted = execute(&s, reviewed.clone()).unwrap();
-        s.db.lock()
-            .unwrap()
-            .execute(
-                "UPDATE offline_operations SET result=NULL WHERE id=?",
-                [&reviewed.id],
-            )
-            .unwrap();
         assert_eq!(
             execute(&s, reviewed).unwrap()["trash"]["id"],
             deleted["trash"]["id"]

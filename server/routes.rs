@@ -345,6 +345,7 @@ pub(super) fn router(s: App) -> Router {
         .route("/api/tree", get(tree))
         .route("/api/files", post(create))
         .route("/api/offline/file", post(offline::file))
+        .route("/api/offline/file/undo", post(offline::undo))
         .route(
             "/api/docs/{id}/offline",
             get(offline::metadata)
