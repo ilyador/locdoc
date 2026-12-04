@@ -217,7 +217,7 @@ struct Browser: View {
                     empty.background { DrawerEdge() }
                 }
             }
-        } sidebar: { visible in
+        } sidebar: { active in
             BrandRow(home: close, close: close)
             if space.single == nil {
                 search
@@ -227,11 +227,12 @@ struct Browser: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(
                             .bottom, 8)
                 }
-                tree(active: visible)
+                tree(active: active)
             } else {
                 sharedNote
             }
-            if visible && !searching && draft == nil { footer }
+            // Keep the footer laid out offscreen so it slides with the drawer.
+            if !searching && draft == nil { footer }
         }
         .overlayPreferenceValue(MenuAnchor.self) { anchor in
             if let menu, let anchor {
