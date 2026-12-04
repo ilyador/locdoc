@@ -27,6 +27,62 @@ final class FileQueueTests: XCTestCase {
         XCTAssertEqual(projected.first?.path, "New/Draft.MD")
     }
 
+    func testUndoRetractsUnsentDeleteAcrossReopen() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = file("doc", "Note.md")
+        let id = try await FileQueue(directory: root).enqueue(
+            kind: "delete-file", entry: original, path: original.path, entries: [original])
+        let reopened = FileQueue(directory: root)
+        try await reopened.enqueue(kind: "restore", entry: nil, path: original.path, entries: [], trashID: id)
+        let pending = try await reopened.hasPending()
+        XCTAssertFalse(pending)
+        let visible = try await reopened.project([original])
+        XCTAssertEqual(visible, [original])
+    }
+
+    func testUndoAfterReconciliationProjectsOnlyItsOriginalAndRejectsDuplicateRestore() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        let original = file("doc", "Note.md")
+        let replacement = file("other", original.path)
+        let id = UUID().uuidString
+        do {
+            try await queue.enqueue(
+                kind: "restore", entry: nil, path: original.path,
+                entries: [replacement], trashID: id, undoEntries: [original])
+            XCTFail("Undo must not replace another file")
+        } catch is SyncFailure {}
+        try await queue.enqueue(
+            kind: "restore", entry: nil, path: original.path,
+            entries: [], trashID: id, undoEntries: [original])
+        let reopened = FileQueue(directory: root)
+        let visible = try await reopened.project([])
+        XCTAssertEqual(visible, [original])
+        let occupied = try await reopened.project([replacement])
+        XCTAssertEqual(occupied, [replacement])
+        do {
+            try await reopened.enqueue(
+                kind: "restore", entry: nil, path: original.path,
+                entries: [], trashID: "server-trash-id")
+            XCTFail("Recently deleted must not queue a second restore for the same path")
+        } catch is SyncFailure {}
+    }
+
+    func testQueuedRestoreDoesNotPutChildrenInsideAReplacementFolder() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = FileQueue(directory: root)
+        let old = Entry(folder: "Notes", identity: "old")
+        let replacement = Entry(folder: old.path, identity: "replacement")
+        try await queue.enqueue(
+            kind: "restore", entry: nil, path: old.path, entries: [], trashID: UUID().uuidString,
+            undoEntries: [old, file("doc", "Notes/A.md")])
+        let visible = try await queue.project([replacement])
+        XCTAssertEqual(visible, [replacement])
+    }
+
     func testReopenMoveDeleteRestoreAndReplacementAtSameName() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -356,10 +356,31 @@ struct CreationChecks {
     private var openProblem: String?
     private var projected = false
     private var fontProblem: String?
-    var hasListing: Bool {
+    private var hasListing: Bool {
         projected && !changedListing && (listing.received == true || listing.tag != nil || !listing.entries.isEmpty)
     }
-    var preparingFailed: Bool { openProblem != nil || downloadProblem != nil }
+
+    enum ServerStatus: String {
+        case checking = "Checking server…"
+        case ready = "Server ready"
+        case unavailable = "Server unavailable"
+    }
+
+    private(set) var serverStatus = ServerStatus.checking
+    var offlineReady: Bool {
+        hasListing && openProblem == nil && downloadProblem == nil && availability.ready == availability.total
+    }
+
+    var offlineStatus: String {
+        if offlineProblem != nil && (!fileChanges.isEmpty || !comments.isEmpty || !pending.isEmpty) {
+            return "Offline changes waiting"
+        }
+        if !offlineReady {
+            return offlineProblem == nil ? "Preparing offline access…" : "Offline access incomplete"
+        }
+        return "Available offline"
+    }
+
     var singlePermission: String? { loaded ? listing.singlePermission ?? space.permission : nil }
     var offlineProblem: String? { notice ?? openProblem ?? downloadProblem ?? fontProblem }
 
@@ -389,8 +410,10 @@ struct CreationChecks {
     }
     var pending: Set<String> = []
     var notice: String?
+    private(set) var selectionRevision = 0
     var selection: [String] {
         didSet {
+            selectionRevision += 1
             openProblem = nil
             UserDefaults.standard.set(selection.last, forKey: space.id.uuidString)
         }
@@ -525,30 +548,7 @@ struct CreationChecks {
                 }
                 let store = SyncStore(directory: directory)
                 let confirmed = space.owner ? try await store.confirmedCreations() : []
-                if let id = space.single {
-                    let changed: Bool
-                    do {
-                        let metadata: Document = try await space.api.get("/api/docs/\(id)/offline")
-                        try Task.checkCancellation()
-                        changed = try listing.updateSingle(id, from: metadata)
-                    } catch let error as APIError {
-                        try Task.checkCancellation()
-                        changed = try listing.markUnavailable(error)
-                        failures.append(error.localizedDescription)
-                    }
-                    if changed {
-                        projected = false
-                        indexVersions()
-                        changedListing = true
-                    }
-                } else if let tree = try await space.api.tree(tag: listing.tag, entries: listing.entries) {
-                    try Task.checkCancellation()
-                    projected = false
-                    listing.entries = tree.entries
-                    listing.tag = tree.tag
-                    indexVersions()
-                    changedListing = true
-                }
+                try await refreshListing(failures: &failures)
                 try Task.checkCancellation()
                 if listing.received != true {
                     listing.received = true
@@ -584,6 +584,39 @@ struct CreationChecks {
                 notice = error.localizedDescription
             }
             try? await Task.sleep(for: .seconds(8))
+        }
+    }
+
+    // A cached listing can be complete while the server is unreachable.
+    // Use the existing workspace request, including an unchanged tree response.
+    private func refreshListing(failures: inout [String]) async throws {
+        let changed: Bool
+        do {
+            if let id = space.single {
+                let metadata: Document = try await space.api.get("/api/docs/\(id)/offline")
+                try Task.checkCancellation()
+                changed = try listing.updateSingle(id, from: metadata)
+            } else {
+                let tree = try await space.api.tree(tag: listing.tag, entries: listing.entries)
+                try Task.checkCancellation()
+                if let tree {
+                    listing.entries = tree.entries
+                    listing.tag = tree.tag
+                }
+                changed = tree != nil
+            }
+            serverStatus = .ready
+        } catch {
+            try Task.checkCancellation()
+            serverStatus = .unavailable
+            guard space.single != nil, let failure = error as? APIError else { throw error }
+            changed = try listing.markUnavailable(failure)
+            failures.append(failure.localizedDescription)
+        }
+        if changed {
+            projected = false
+            indexVersions()
+            changedListing = true
         }
     }
 

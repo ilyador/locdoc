@@ -2,14 +2,60 @@ import SwiftUI
 
 extension Entry {
     var suffix: String { folder ? "" : documentSuffix(path) }
+
+    var isolatedFilename: String {
+        let stem = folder ? filename : (filename as NSString).deletingPathExtension
+        return "\u{2068}\(stem)\u{2069}\(suffix)"
+    }
+}
+
+struct FileDeletion {
+    let id: String
+    let entry: Entry
+    let removed: [Entry]
+    let previous: String?
+    let selectionRevision: Int
+
+    var message: String {
+        let count = removed.lazy.compactMap(\.id).count
+        let documents = entry.folder && count > 0 ? " and \(count) " + (count == 1 ? "document" : "documents") : ""
+        return entry.isolatedFilename + documents + " moved to Recently deleted."
+    }
 }
 
 extension Shelf {
-    func delete(_ entry: Entry) async throws {
-        try await files.enqueue(
+    @discardableResult
+    func delete(_ entry: Entry, stillCurrent: () -> Bool) async throws -> FileDeletion {
+        let revision = selectionRevision
+        let previous = selection.last
+        let removed = entries.filter { item in
+            if entry.folder { return item.path == entry.path || item.path.hasPrefix(entry.path + "/") }
+            return item.id == entry.id
+        }
+        let id = try await files.enqueue(
             kind: entry.folder ? "delete-folder" : "delete-file", entry: entry,
             path: entry.path, entries: entries)
         refresh()
+        var reopen: String?
+        if stillCurrent(), selectionRevision == revision, let previous {
+            let ids = Set(removed.compactMap(\.id))
+            if ids.contains(previous) {
+                selection = entries.lazy.compactMap(\.id).first { !ids.contains($0) }.map { [$0] } ?? []
+                reopen = previous
+            }
+        }
+        return FileDeletion(
+            id: id, entry: entry, removed: removed, previous: reopen, selectionRevision: selectionRevision)
+    }
+
+    func undoDeletion(_ deletion: FileDeletion, stillCurrent: () -> Bool) async throws {
+        try await files.enqueue(
+            kind: "restore", entry: nil, path: deletion.entry.path, entries: entries,
+            trashID: deletion.id, undoEntries: deletion.removed)
+        refresh()
+        if stillCurrent(), selectionRevision == deletion.selectionRevision, let previous = deletion.previous {
+            selection = [previous]
+        }
     }
 
     func move(_ entry: Entry, to path: String) async throws {
@@ -411,6 +457,62 @@ struct WorkspacePanel: View {
                 guard library.spaces.first?.id == space.id else { return }
                 try library.select(updated)
             } catch { problem = error.localizedDescription }
+        }
+    }
+}
+
+struct FileNotice: Identifiable {
+    let id = UUID()
+    let message: String
+    var undo = false
+    var failed = false
+}
+
+struct FileToast: View {
+    let notice: FileNotice
+    let restoring: Bool
+    let undo: () -> Void
+    let dismiss: () -> Void
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var hovered = false
+    @AccessibilityFocusState private var focused: Bool
+
+    private var held: Bool { hovered || focused || restoring || voiceOver }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Glyph(notice.failed ? "WarningCircle" : "CheckCircle", 18)
+                .foregroundStyle(
+                    notice.failed
+                        ? Color(red: 242 / 255, green: 206 / 255, blue: 143 / 255)
+                        : Color(red: 195 / 255, green: 222 / 255, blue: 239 / 255))
+            Text(verbatim: notice.message).lineLimit(4)
+            if notice.undo {
+                Button(action: undo) {
+                    Text(restoring ? "Restoring…" : "Undo")
+                        .font(LD.font(14, .medium)).padding(.horizontal, 10).frame(height: 28)
+                        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.vertical, 8).contentShape(Rectangle())
+                }.disabled(restoring)
+            }
+            Button(action: dismiss) {
+                Glyph("X", 14).frame(width: 32, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Dismiss notification")
+        }
+        .font(LD.font(14)).foregroundStyle(.white).buttonStyle(.plain)
+        .padding(.leading, 15).padding(.trailing, 5).padding(.vertical, 2)
+        .background(Color(red: 45 / 255, green: 65 / 255, blue: 83 / 255), in: RoundedRectangle(cornerRadius: 7))
+        .shadow(color: .black.opacity(0.13), radius: 15, y: 7)
+        .padding(.horizontal, 14).padding(.bottom, 45)
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityFocused($focused)
+        .accessibilityAction(.escape, dismiss)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: notice.message) }
+        .task(id: held) {
+            guard !held else { return }
+            do { try await Task.sleep(for: .seconds(notice.undo ? 10 : notice.failed ? 6 : 4)) } catch { return }
+            if !Task.isCancelled { dismiss() }
         }
     }
 }

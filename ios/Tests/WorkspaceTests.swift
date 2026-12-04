@@ -4,6 +4,78 @@ import XCTest
 @testable import Locdoc
 
 final class WorkspaceTests: XCTestCase {
+    @MainActor
+    func testCachedWorkspaceStaysAvailableWhenServerCannotBeReached() async throws {
+        let api = API(origin: URL(string: "http://localhost:1")!, token: nil)
+        let space = Workspace(id: UUID(), scope: "fixture", api: api, name: "", folder: nil, single: nil)
+        try FileManager.default.createDirectory(at: space.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: space.directory) }
+        try await Listing(received: true).write(to: space.directory)
+        let shelf = Shelf(space)
+        XCTAssertEqual(shelf.serverStatus, .checking)
+        XCTAssertFalse(shelf.offlineReady)
+        let worker = Task { await shelf.run() }
+        defer { worker.cancel() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while shelf.serverStatus == .checking && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(shelf.serverStatus, .unavailable)
+        XCTAssertEqual(shelf.offlineStatus, "Available offline")
+        XCTAssertTrue(shelf.offlineReady)
+        worker.cancel()
+        await worker.value
+    }
+
+    @MainActor
+    func testDeleteAndUndoRespectLaterNavigationAndWorkspaceChanges() async throws {
+        func file(_ id: String, _ path: String) -> Entry {
+            Entry(.empty(id: id, path: path, state: ""))
+        }
+        let api = API(origin: URL(string: "http://localhost:1")!, token: nil)
+        let space = Workspace(id: UUID(), scope: "fixture", api: api, name: "Alex", folder: nil, single: nil)
+        defer {
+            UserDefaults.standard.removeObject(forKey: space.id.uuidString)
+            try? FileManager.default.removeItem(at: space.directory)
+        }
+        let shelf = Shelf(space)
+        let folder = Entry(folder: "Notes", identity: "original")
+        let inside = file("inside", "Notes/Nested/First.md")
+        let outside = file("outside", "Notes elsewhere/Second.md")
+        shelf.entries = [folder, inside, outside]
+        shelf.selection = ["inside"]
+        do {
+            try await shelf.delete(file("replaced", inside.path)) { true }
+            XCTFail("A stale deletion must fail")
+        } catch is SyncFailure {}
+        XCTAssertEqual(shelf.selection, ["inside"])
+        let pending = try await shelf.files.hasPending()
+        XCTAssertFalse(pending)
+
+        let first = try await shelf.delete(folder) { true }
+        XCTAssertTrue(first.message.contains("and 1 document moved to Recently deleted."))
+        XCTAssertEqual(shelf.selection, ["outside"])
+        let remaining = try await shelf.files.project(shelf.entries)
+        XCTAssertEqual(remaining, [outside])
+
+        shelf.entries = remaining
+        try await shelf.undoDeletion(first) { true }
+        XCTAssertEqual(shelf.selection, ["inside"])
+
+        shelf.entries = [folder, inside, outside]
+        let second = try await shelf.delete(folder) { true }
+        shelf.entries = remaining
+        shelf.selection = ["another"]
+        shelf.selection = ["outside"]
+        try await shelf.undoDeletion(second) { true }
+        XCTAssertEqual(shelf.selection, ["outside"])
+
+        try await shelf.delete(outside) { false }
+        XCTAssertEqual(shelf.selection, ["outside"])
+        let projected = try await shelf.files.project(remaining)
+        XCTAssertTrue(projected.isEmpty)
+    }
+
     func testDirectShareRefusalPersistsUntilAccessReturns() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

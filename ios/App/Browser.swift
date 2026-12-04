@@ -104,25 +104,12 @@ private struct Profile: View {
     }
 }
 
-private struct LocalNote: View {
-    let owner: Bool
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(Color(red: 98 / 255, green: 140 / 255, blue: 168 / 255)).frame(width: 5, height: 5)
-            Text(owner ? "Stored on your computer" : "Shared from a local workspace")
-        }.font(LD.font(12)).foregroundStyle(LD.muted).frame(height: 17)
-    }
-}
-
 struct WelcomeSidebar: View {
     let close: () -> Void
     let login: () -> Void
     var body: some View {
         BrandRow(home: close, close: close)
         Spacer()
-        LocalNote(owner: true).frame(maxWidth: .infinity, alignment: .leading).padding(
-            .horizontal, SidebarSpacing.edge
-        ).padding(.bottom, 12)
         Profile(name: "", owner: false, open: login)
     }
 }
@@ -180,7 +167,11 @@ struct Browser: View {
     }
     @State private var panel: Panel?
     @State private var details = false
-    @State private var deleting: Entry?
+    @State private var notice: FileNotice?
+    @State private var lastDeletion: FileDeletion?
+    @State private var deleting = false
+    @State private var restoring = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var signingOut = false
     @State private var problem: String?
     @FocusState private var searching: Bool
@@ -234,6 +225,23 @@ struct Browser: View {
             // Keep the footer laid out offscreen so it slides with the drawer.
             if !searching && draft == nil { footer }
         }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if let notice {
+                    FileToast(
+                        notice: notice, restoring: restoring,
+                        undo: {
+                            if self.notice?.id == notice.id { undoDeletion() }
+                        }
+                    ) {
+                        if self.notice?.id == notice.id { self.notice = nil }
+                    }
+                    .id(notice.id)
+                    .transition(reduced ? .identity : PresentationMotion.panel)
+                }
+            }
+            .animation(reduced ? nil : .easeOut(duration: 0.18), value: notice?.id)
+        }
         .overlayPreferenceValue(MenuAnchor.self) { anchor in
             if let menu, let anchor {
                 GeometryReader { proxy in
@@ -272,6 +280,13 @@ struct Browser: View {
                 PendingChanges(shelf: shelf) { panel = nil }
             }
         }
+        .onChange(of: panel) { _, next in
+            if next == .trash || next == .pending {
+                // Both can independently restore or cancel the queued item.
+                lastDeletion = nil
+                notice = nil
+            }
+        }
         .onChange(of: expanded) { _, paths in
             UserDefaults.standard.set(Array(paths), forKey: "folders." + space.id.uuidString)
         }
@@ -279,6 +294,9 @@ struct Browser: View {
         .background {
             if space.single == nil && panel == nil {
                 Group {
+                    if drawer && !searching && draft == nil && lastDeletion != nil {
+                        Button("Undo delete", action: undoDeletion).keyboardShortcut("z", modifiers: .command)
+                    }
                     Button("Find a document", action: find).keyboardShortcut("k", modifiers: .control)
                     Button("Find a document", action: find).keyboardShortcut("k", modifiers: .command)
                 }.frame(width: 0, height: 0).clipped().accessibilityHidden(true)
@@ -305,25 +323,6 @@ struct Browser: View {
         }
         .onChange(of: phase) { _, next in
             if next == .active { shelf.refresh() } else { shelf.flushWidget() }
-        }
-        .confirmationDialog(
-            "Move to Recently deleted?",
-            isPresented: Binding(
-                get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
-        ) { entry in
-            Button("Delete \(entry.label)", role: .destructive) {
-                let previous = selected
-                let remaining = shelf.entries.filter { $0.path != entry.path && !$0.path.hasPrefix(entry.path + "/") }
-                let deletingCurrent =
-                    shelf.entries.contains { $0.id == previous && !$0.folder }
-                    && !remaining.contains { $0.id == previous }
-                perform {
-                    try await shelf.delete(entry)
-                    if deletingCurrent && selected == previous {
-                        shelf.selection = remaining.compactMap(\.id).first.map { [$0] } ?? []
-                    }
-                }
-            }
         }
         .confirmationDialog(
             "Remove this workspace and its offline copies from this iPhone?", isPresented: $signingOut,
@@ -570,7 +569,7 @@ struct Browser: View {
         case .create(let folder): create(folder, in: byDate ? "" : entry.folder ? entry.path : entry.parent)
         case .rename: draft = FileDraft(parent: entry.parent, folder: entry.folder, original: entry)
         case .share: panel = .share(.folder(entry.path, identity: entry.identity))
-        case .delete: deleting = entry
+        case .delete: delete(entry)
         case .copy(let relative):
             let root = relative ? nil : space.root
             UIPasteboard.general.string = (root.map { $0 + "/" } ?? "") + entry.path
@@ -584,6 +583,51 @@ struct Browser: View {
                     shelf.selection = [id]
                     close()
                 }
+            }
+        }
+    }
+
+    private func delete(_ entry: Entry) {
+        guard !deleting && !restoring else { return }
+        deleting = true
+        let generation = library.generation
+        Task {
+            defer { deleting = false }
+            do {
+                let deletion = try await shelf.delete(entry) { library.generation == generation }
+                guard library.generation == generation else { return }
+                if entry.folder {
+                    expanded = expanded.filter { $0 != entry.path && !$0.hasPrefix(entry.path + "/") }
+                }
+                guard panel != .trash && panel != .pending else { return }
+                lastDeletion = deletion
+                notice = FileNotice(message: deletion.message, undo: true)
+            } catch {
+                notice = FileNotice(
+                    message: "Could not delete \(entry.isolatedFilename). \(error.localizedDescription)", failed: true)
+            }
+        }
+    }
+
+    private func undoDeletion() {
+        guard !deleting && !restoring, let deletion = lastDeletion else { return }
+        restoring = true
+        let generation = library.generation
+        Task {
+            defer { restoring = false }
+            let name = deletion.entry.isolatedFilename
+            do {
+                try await shelf.undoDeletion(deletion) { library.generation == generation }
+                guard library.generation == generation, lastDeletion?.id == deletion.id else { return }
+                var parent = deletion.entry.parent
+                while !parent.isEmpty {
+                    expanded.insert(parent)
+                    parent = parentFolder(parent)
+                }
+                lastDeletion = nil
+                notice = FileNotice(message: "Restored \(name).")
+            } catch {
+                notice = FileNotice(message: "Could not restore \(name). \(error.localizedDescription)", failed: true)
             }
         }
     }
@@ -615,63 +659,49 @@ struct Browser: View {
     }
 
     private var footer: some View {
-        let total = shelf.availability.total
-        let count = shelf.availability.ready
-        let queued = !shelf.fileChanges.isEmpty || !shelf.comments.isEmpty
-        let waiting = queued || !shelf.pending.isEmpty
-        let attention = shelf.offlineProblem != nil
-        let status: String
-        if attention && waiting {
-            status = "Offline changes waiting"
-        } else if !shelf.hasListing || shelf.preparingFailed || count < total {
-            status = attention ? "Offline access incomplete" : "Preparing offline access…"
-        } else {
-            status = attention ? "Offline · workspace ready" : "Available offline"
+        let server = shelf.serverStatus
+        let offline = HStack(spacing: 6) {
+            Glyph(shelf.offlineReady ? "CloudCheck" : "CloudSlash", 15)
+            Text(shelf.offlineStatus)
         }
-        return VStack(spacing: 0) {
-            if space.owner {
-                Button {
-                    create(false, in: byDate ? "" : parent)
-                } label: {
-                    HStack(spacing: 8) {
-                        Glyph("Plus", 16)
-                        Text("New document")
-                        Spacer()
-                    }.padding(.horizontal, 13).frame(height: 36).foregroundStyle(LD.secondary)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6).strokeBorder(
-                                Color(red: 203 / 255, green: 211 / 255, blue: 219 / 255),
-                                style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                        }
-                }.padding(.horizontal, SidebarSpacing.edge).padding(.top, 10)
+        let connection = HStack(spacing: 6) {
+            Circle().fill(server == .ready ? LD.accent : server == .checking ? LD.muted : LD.warning)
+                .frame(width: 5, height: 5)
+            Text(server.rawValue)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                details.toggle()
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        offline
+                        Spacer(minLength: 0)
+                        connection
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        offline
+                        connection
+                    }
+                }
+                .font(LD.font(12)).foregroundStyle(LD.muted)
+                .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.padding(.horizontal, SidebarSpacing.edge)
+            if details {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(
+                        shelf.offlineProblem
+                            ?? "\(shelf.availability.ready) of \(shelf.availability.total) documents are stored on this device, including comments and media."
+                    ).lineLimit(3)
+                    if !shelf.fileChanges.isEmpty || !shelf.comments.isEmpty {
+                        Button("Pending changes") { panel = .pending }
+                    }
+                    Button("Check again") { shelf.refresh() }
+                }.font(LD.font(13)).foregroundStyle(LD.accent).padding(.horizontal, SidebarSpacing.edge)
+                    .padding(.bottom, 12)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                LocalNote(owner: space.owner)
-                Button {
-                    details.toggle()
-                } label: {
-                    HStack(spacing: 8) {
-                        Glyph(attention ? "CloudSlash" : "CloudCheck", 15)
-                        Text(status)
-                    }.font(LD.font(12)).foregroundStyle(LD.muted).frame(height: 24).contentShape(Rectangle())
-                }
-                if details {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(
-                            shelf.offlineProblem
-                                ?? "\(count) of \(total) documents are stored on this device, including comments and media."
-                        ).lineLimit(3)
-                        if queued { Button("Pending changes") { panel = .pending } }
-                        Button("Check again") { shelf.refresh() }
-                    }.font(LD.font(13)).foregroundStyle(LD.accent).padding(.leading, 23).padding(.vertical, 8)
-                }
-                if let root = space.root, space.owner {
-                    Text(root).font(LD.font(12)).foregroundStyle(LD.muted).lineLimit(1)
-                        .frame(height: 16).padding(.leading, 11).padding(.top, 2)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, SidebarSpacing.edge).padding(
-                .top, 12)
-            Profile(name: space.name, owner: space.owner) { panel = .settings }.padding(.top, 12)
+            Profile(name: space.name, owner: space.owner) { panel = .settings }
         }
     }
 }

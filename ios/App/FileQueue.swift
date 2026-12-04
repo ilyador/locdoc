@@ -1,7 +1,7 @@
 import Foundation
 
 extension Entry {
-    fileprivate init(folder: String, identity: String) {
+    init(folder: String, identity: String) {
         path = folder
         kind = "folder"
         shared = false
@@ -39,6 +39,8 @@ actor FileQueue {
     private struct Record: Codable {
         let command: Command
         let removed: [Entry]
+        // Missing in older journals means the request may have reached the server.
+        var dispatched: Bool?
         var folderIdentity: String?
         var complete = false
         var error: String?
@@ -60,6 +62,9 @@ actor FileQueue {
                     entries.append(Entry(folder: c.path, identity: folderIdentity ?? "new." + c.id))
                 }
             case .restore:
+                // An occupied folder belongs to the current listing. Never
+                // graft the old children into a replacement at that name.
+                guard !entries.contains(where: { $0.path == c.path }) else { return }
                 var paths = Set(entries.map(\.path))
                 var ids = Set(entries.compactMap(\.id))
                 for entry in removed where !paths.contains(entry.path) {
@@ -135,7 +140,13 @@ actor FileQueue {
             }
             try change(file) { records, sending in
                 guard sending != id else { throw SyncFailure("Wait for this request to finish.") }
-                records.removeAll { !$0.complete && $0.command.id == id }
+                guard let record = records.first(where: { !$0.complete && $0.command.id == id }) else { return }
+                if record.command.kind == .restore && sending == record.command.document {
+                    throw SyncFailure("Wait for this request to finish.")
+                }
+                records.removeAll {
+                    $0.command.id == id || ($0.command.kind == .restore && $0.command.document == id)
+                }
             }
         }
 
@@ -154,22 +165,45 @@ actor FileQueue {
             try JSONEncoder().encode(records).write(to: file, options: .atomic)
         }
 
-        func next(_ file: URL, queued: Set<String>, pending: Set<String>) throws -> Command? {
-            guard sending[file] == nil, let record = try read(file).first(where: { !$0.complete }),
+        func next(_ file: URL, queued: Set<String>, pending: Set<String>) throws -> (Command, Bool)? {
+            let records = try read(file)
+            guard sending[file] == nil, let record = records.first(where: { !$0.complete }),
                 queued.contains(record.command.id)
             else { return nil }
             let c = record.command
-            if pending.contains(c.document) || !pending.isDisjoint(with: c.children) {
+            // Once Undo is queued, never issue the destructive request again.
+            // Resolve its original UUID even if a new draft is waiting for
+            // the restore. The server either seals a no-op or finds its trash.
+            let undo =
+                c.kind.deleting
+                && records.contains {
+                    $0.command.kind == .restore && $0.command.document == c.id
+                }
+            if !undo && (pending.contains(c.document) || !pending.isDisjoint(with: c.children)) {
                 throw SyncFailure("Sync the affected documents before continuing. \(record.title)")
             }
+            if c.kind.deleting && record.dispatched == false {
+                try change(file) { records, _ in
+                    if let index = records.firstIndex(where: { $0.command.id == c.id }) {
+                        records[index].dispatched = true
+                    }
+                }
+            }
             sending[file] = c.id
-            return c
+            return (c, undo)
         }
 
-        func finish(_ file: URL, command: Command, identity: String?, error: String?) throws {
+        func finish(_ file: URL, command: Command, identity: String?, error: String?, cancelled: Bool = false) throws {
             defer { sending[file] = nil }
             try change(file) { records, _ in
                 guard let index = records.firstIndex(where: { $0.command.id == command.id }) else { return }
+                if cancelled && command.kind.deleting {
+                    records.removeAll {
+                        $0.command.id == command.id
+                            || ($0.command.kind == .restore && $0.command.document == command.id)
+                    }
+                    return
+                }
                 records[index].error = error
                 records[index].complete = error == nil
                 if let identity, command.kind == .create {
@@ -183,7 +217,11 @@ actor FileQueue {
     }
     private static let journal = Journal()
 
-    func enqueue(kind: String, entry: Entry?, path: String, entries: [Entry], trashID: String? = nil) async throws {
+    @discardableResult
+    func enqueue(
+        kind: String, entry: Entry?, path: String, entries: [Entry], trashID: String? = nil,
+        undoEntries: [Entry]? = nil
+    ) async throws -> String {
         guard let kind = Kind(rawValue: kind) else { throw SyncFailure("Unknown file operation.") }
         let from = entry?.path ?? ""
         let destination = kind.deleting ? from : path
@@ -205,6 +243,7 @@ actor FileQueue {
                 throw SyncFailure("That name is already taken.")
             }
         }
+        let request = UUID().uuidString.lowercased()
         try await Self.journal.change(file) { records, _ in
             var document = ""
             var identity = ""
@@ -214,11 +253,32 @@ actor FileQueue {
                 break
             case .restore:
                 guard let trashID, !trashID.isEmpty else { throw SyncFailure("Choose a deleted item.") }
-                guard !records.contains(where: { $0.command.kind == .restore && $0.command.document == trashID }) else {
-                    throw SyncFailure("This restore is already queued.")
+                // Recently deleted names the server trash item, while Undo
+                // names the original delete request. Both restore to this path.
+                guard !records.contains(where: { $0.command.kind == .restore && $0.command.document == trashID }),
+                    records.last(where: { $0.command.path == path })?.command.kind != .restore
+                else { throw SyncFailure("This restore is already queued.") }
+                let deletion = records.first { $0.command.id == trashID && $0.command.kind.deleting }
+                if let original = undoEntries?.first(where: { $0.path == path }),
+                    entries.contains(where: {
+                        $0.path == path
+                            && ($0.folder != original.folder
+                                || ($0.folder ? $0.identity != original.identity : $0.id != original.id))
+                    })
+                {
+                    throw SyncFailure("That name is already taken.")
+                }
+                // Only retract a known unsent final command. Otherwise the
+                // original UUID resolves its exact trash item, even after
+                // reconciliation removed the local delete from the journal.
+                if let deletion, deletion.dispatched == false,
+                    records.last?.command.id == deletion.command.id
+                {
+                    records.removeLast()
+                    return
                 }
                 document = trashID
-                affected = records.first { $0.command.id == trashID }?.removed ?? []
+                affected = deletion?.removed ?? undoEntries ?? []
             case .moveFile, .deleteFile:
                 guard let entry, !entry.folder, let id = entry.id,
                     entries.contains(where: { $0.id == id && $0.path == from })
@@ -239,16 +299,20 @@ actor FileQueue {
                 identity = value
                 affected = entries.filter { within($0.path, from) }
             }
+            if kind.deleting, let last = records.last(where: { $0.command.path == from }), last.command.kind.deleting {
+                throw SyncFailure("This deletion is already queued.")
+            }
             let command = Command(
-                id: UUID().uuidString.lowercased(), kind: kind, document: document,
+                id: request, kind: kind, document: document,
                 from: from, path: destination, identity: identity,
                 children: identity.isEmpty ? [] : affected.compactMap(\.id).sorted())
             let resolved = records.first { "new." + $0.command.id == identity }?.folderIdentity
             records.append(
                 Record(
                     command: command, removed: kind.deleting || kind == .restore ? affected : [],
-                    folderIdentity: resolved))
+                    dispatched: kind.deleting ? false : nil, folderIdentity: resolved))
         }
+        return request
     }
 
     func project(_ entries: [Entry]) async throws -> [Entry] {
@@ -338,17 +402,21 @@ actor FileQueue {
         struct Receipt: Decodable {
             let ok: Bool
             let identity: String?
+            let cancelled: Bool?
         }
         let records = try await Self.journal.read(file)
         observedReceipts = Set(records.filter(\.complete).map { $0.command.id })
         // Commands added during this replay need a fresh pending-draft check.
         let queued = Set(records.map { $0.command.id })
         guard !queued.isEmpty else { return }
-        while !Task.isCancelled, let command = try await Self.journal.next(file, queued: queued, pending: pending) {
+        while !Task.isCancelled,
+            let (command, undo) = try await Self.journal.next(file, queued: queued, pending: pending)
+        {
             let receipt: Receipt
             do {
                 let body = try JSONEncoder().encode(command)
-                let bytes = try await api.data("/api/offline/file", method: "POST", body: body)
+                let endpoint = undo ? "/api/offline/file/undo" : "/api/offline/file"
+                let bytes = try await api.data(endpoint, method: "POST", body: body)
                 receipt = try JSONDecoder().decode(Receipt.self, from: bytes)
                 guard receipt.ok, command.kind != .create || receipt.identity != nil else {
                     throw SyncFailure("The server did not confirm the file change.")
@@ -357,7 +425,8 @@ actor FileQueue {
                 try await Self.journal.finish(file, command: command, identity: nil, error: error.localizedDescription)
                 throw error
             }
-            try await Self.journal.finish(file, command: command, identity: receipt.identity, error: nil)
+            try await Self.journal.finish(
+                file, command: command, identity: receipt.identity, error: nil, cancelled: receipt.cancelled == true)
             observedReceipts.insert(command.id)
         }
     }

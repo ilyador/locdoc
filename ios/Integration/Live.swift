@@ -286,6 +286,52 @@ struct Live {
         print("Ordered offline creation, repeated collisions and lost creation receipts passed.")
     }
 
+    static func undoDeletion(_ owner: API, offline: API, directory: URL, folder: String) async throws {
+        let queue = FileQueue(directory: directory)
+        guard let base = try await owner.tree(tag: nil)?.entries,
+            let parent = base.first(where: { $0.path == folder }),
+            let file = base.first(where: { $0.parent == folder && $0.id != nil }),
+            let id = file.id
+        else { throw SyncFailure("Missing Undo fixture") }
+
+        // The listing can reconcile and retire the delete before the user taps Undo.
+        let removal = try await queue.enqueue(kind: "delete-folder", entry: parent, path: folder, entries: base)
+        try await queue.replay(api: owner, pending: [])
+        let absent = try await owner.tree(tag: nil)?.entries ?? []
+        try require(!absent.contains { $0.id == id }, "Folder was not removed")
+        try await queue.reconciled()
+        try await queue.enqueue(
+            kind: "restore", entry: nil, path: folder, entries: absent, trashID: removal, undoEntries: [parent, file])
+        let projected = try await FileQueue(directory: directory).project(absent)
+        try require(projected.contains { $0.id == id }, "Undo lost the local copy after reconciliation")
+        try await queue.replay(api: owner, pending: [])
+        try await queue.reconciled()
+
+        // After a timeout, the delete may have reached the server or still
+        // be in flight. Undo must work even if a newer local edit is waiting.
+        let before: Document = try await owner.get("/api/docs/\(id)")
+        for applied in [false, true] {
+            let request = try await queue.enqueue(kind: "delete-file", entry: file, path: file.path, entries: [file])
+            do { try await queue.replay(api: offline, pending: []) } catch is URLError {}
+            let command = ["id": request, "kind": "delete-file", "document": id, "from": file.path, "path": file.path]
+            let body = try JSONEncoder().encode(command)
+            if applied { _ = try await owner.data("/api/offline/file", method: "POST", body: body) }
+            try await queue.enqueue(
+                kind: "restore", entry: nil, path: file.path, entries: [], trashID: request, undoEntries: [file])
+            let reopened = FileQueue(directory: directory)
+            try await reopened.replay(api: owner, pending: [id])
+            try require(try await !reopened.hasPending(), "Uncertain delete blocked Undo")
+            if !applied {
+                // Deliver the original request late. It must leave the file alone.
+                _ = try await owner.data("/api/offline/file", method: "POST", body: body)
+            }
+            let restored: Document = try await owner.get("/api/docs/\(id)")
+            try require(restored.path == file.path && restored.content == before.content, "Undo changed the document")
+            try await reopened.reconciled()
+        }
+        print("Undo after reconciliation, late deletion and lost delete response passed.")
+    }
+
     static func queuedFiles(_ owner: API, offline: API, directory: URL) async throws {
         let queue = FileQueue(directory: directory)
         guard let base = try await owner.tree(tag: nil)?.entries,
@@ -310,9 +356,11 @@ struct Live {
         let reopened = FileQueue(directory: directory)
         try require(try await reopened.items().first?.error != nil, "Lost failed request")
         do { try await reopened.replay(api: owner, pending: [id]) } catch is SyncFailure {}
-        try require(try await reopened.items().count == 4, "File moved ahead of an unsaved draft")
+        try require(try await reopened.items().count == 2, "File moved ahead of an unsaved draft")
         try await reopened.reconciled()
         try await reopened.replay(api: owner, pending: [])
+        try await reopened.reconciled()
+        try await undoDeletion(owner, offline: offline, directory: directory, folder: "Final")
         let document: Document = try await owner.get("/api/docs/\(id)")
         try require(document.path == "Final/Revised.fountain", "Lost identity across queued move and restore")
         try require(try await !reopened.hasPending(), "File requests did not drain")

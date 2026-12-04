@@ -135,6 +135,13 @@ final class ScreenTests: XCTestCase {
         UserDefaults.standard.set(doc.id, forKey: key)
         let shelf = Shelf(space)
         shelf.entries = [Entry(doc)]
+        try await show(
+            "DeleteUndo",
+            Browser(space: space, drawerOpen: true).overlay(alignment: .bottom) {
+                FileToast(
+                    notice: FileNotice(message: "Field notes.md moved to Recently deleted.", undo: true),
+                    restoring: false, undo: {}, dismiss: {})
+            }, dark: false)
         let session = SyncSession(id: doc.id, api: api, directory: directory)
         let worker = Task { await session.run() }
         defer { worker.cancel() }
