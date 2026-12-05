@@ -11,6 +11,7 @@ final class SyncSession {
     let id: String
     private let api: API
     private let store: SyncStore
+    private let allowsInput: @MainActor () -> Bool
     private(set) var document: Document?
     private(set) var text = ""
     private(set) var revision = 0
@@ -57,10 +58,11 @@ final class SyncSession {
     private static var active = [URL: SyncSession]()
     private var key: URL { store.directory.appendingPathComponent(id) }
 
-    init(id: String, api: API, directory: URL) {
+    init(id: String, api: API, directory: URL, allowsInput: @escaping @MainActor () -> Bool = { true }) {
         self.id = id
         self.api = api
         self.store = SyncStore(directory: directory)
+        self.allowsInput = allowsInput
     }
 
     var ready: Bool { document != nil }
@@ -97,7 +99,10 @@ final class SyncSession {
     var needsRecovery: Bool {
         pending && (creationRefused || denied || rejection != nil || projection == "3" || document?.edit == false)
     }
-    var editable: Bool {
+    // A queued delete locks input immediately. Earlier edits must still
+    // reach the server and receive their checkpoint before deletion runs.
+    var editable: Bool { canSendChanges && allowsInput() }
+    private var canSendChanges: Bool {
         running && !cancellingUpload && document?.edit == true && !denied && rejection == nil && projection != "3"
             && storageError == nil
     }
@@ -434,6 +439,10 @@ final class SyncSession {
         var delay = 1
         while !Task.isCancelled {
             do {
+                if denied && !allowsInput() {
+                    await pause(seconds: 12)
+                    continue
+                }
                 if storageError != nil {
                     try await store.drain()
                     try Task.checkCancellation()
@@ -677,7 +686,7 @@ final class SyncSession {
     }
 
     private func requestReceipt() {
-        if synced, sentDiff, editable, let request = checkpoint.request(for: dirty) { send(request) }
+        if synced, sentDiff, canSendChanges, let request = checkpoint.request(for: dirty) { send(request) }
     }
 
     // The server closes oversized frames before it can send a rejection.
@@ -694,7 +703,7 @@ final class SyncSession {
     }
 
     func reply(to vector: Data) throws {
-        guard editable, let replica else { return }
+        guard canSendChanges, let replica else { return }
         sendUpdate(try replica.diff(vector), kind: 1)
     }
 

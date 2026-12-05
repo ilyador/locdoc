@@ -69,6 +69,22 @@ final class ScreenTests: XCTestCase {
     }
 
     @MainActor
+    func testFileNoticeOnlyTruncatesTheName() {
+        func height(name: String, result: String) -> CGFloat {
+            let toast = FileToast(
+                notice: FileNotice(name: name, result: result, failed: true),
+                restoring: false, undo: {}, dismiss: {})
+            return UIHostingController(rootView: toast).sizeThatFits(in: CGSize(width: 320, height: 800)).height
+        }
+        let name = String(repeating: "Long document title ", count: 10) + ".md"
+        let result = "Could not restore. A document already exists at this location."
+        XCTAssertEqual(height(name: name, result: result), height(name: "Notes.md", result: result), accuracy: 1)
+        let details = result + "\nMove the existing document or rename it and try again."
+            + "\nThe original is still in Recently deleted."
+        XCTAssertGreaterThan(height(name: name, result: details), height(name: name, result: result))
+    }
+
+    @MainActor
     func testWorkspaceOpensCachedEditorWithoutNetwork() async throws {
         let api = API(origin: URL(string: "http://localhost:1")!, token: nil)
         let space = Workspace(
@@ -135,13 +151,13 @@ final class ScreenTests: XCTestCase {
         UserDefaults.standard.set(doc.id, forKey: key)
         let shelf = Shelf(space)
         shelf.entries = [Entry(doc)]
-        try await show(
-            "DeleteUndo",
-            Browser(space: space, drawerOpen: true).overlay(alignment: .bottom) {
-                FileToast(
-                    notice: FileNotice(message: "Field notes.md moved to Recently deleted.", undo: true),
-                    restoring: false, undo: {}, dismiss: {})
-            }, dark: false)
+        var removed = Entry(doc)
+        removed.id = UUID().uuidString
+        removed.path = "How to make sure your first draft survives the final round of editorial revisions.md"
+        let deletion = FileDeletion(id: UUID().uuidString, entry: removed, removed: [removed])
+        let request = shelf.feedback.beginDelete()
+        shelf.feedback.deleted(deletion, request: request)
+        let undo = try await show("DeleteUndo", Browser(shelf: shelf, drawerOpen: true), dark: false)
         let session = SyncSession(id: doc.id, api: api, directory: directory)
         let worker = Task { await session.run() }
         defer { worker.cancel() }
@@ -179,9 +195,9 @@ final class ScreenTests: XCTestCase {
         try await Listing(entries: rows).write(to: directory)
         try await show("ByDate", Browser(space: space, drawerOpen: true, byDate: true), dark: false)
         let drawer = try await show("Drawer", Browser(space: space, drawerOpen: true, byDate: false), dark: false)
-        func pixel(_ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
-            let rect = CGRect(x: x * drawer.scale, y: y * drawer.scale, width: 1, height: 1)
-            let sample = try XCTUnwrap(drawer.cgImage?.cropping(to: rect))
+        func pixel(_ x: CGFloat, _ y: CGFloat, in image: UIImage) throws -> [UInt8] {
+            let rect = CGRect(x: x * image.scale, y: y * image.scale, width: 1, height: 1)
+            let sample = try XCTUnwrap(image.cgImage?.cropping(to: rect))
             // Screenshots may use extended-range half floats. Compare in 8-bit sRGB.
             let rgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
             let context = try XCTUnwrap(
@@ -196,13 +212,26 @@ final class ScreenTests: XCTestCase {
         }
         if window.safeAreaInsets.top > 0 {
             // iOS dithers flat fills by one channel level when compositing blur.
-            let top = try pixel(8, 12)
-            XCTAssertLessThanOrEqual(try contrast(top, pixel(8, 120)), 2, "Drawer must extend behind the status bar")
+            let top = try pixel(8, 12, in: drawer)
+            XCTAssertLessThanOrEqual(
+                try contrast(top, pixel(8, 120, in: drawer)), 2, "Drawer must extend behind the status bar")
             XCTAssertGreaterThan(
-                try contrast(top, pixel(window.bounds.width - 12, 12)), 30, "No strip across the drawer and scrim")
+                try contrast(top, pixel(window.bounds.width - 12, 12, in: drawer)), 30,
+                "No strip across the drawer and scrim")
         }
+        // The named profile and status occupy at least the bottom 106 points.
+        // Sample through the toast, allowing for white text and rounded edges.
+        let fill: [UInt8] = [45, 65, 83]
+        let heights = try stride(from: 48, through: min(300, Int(undo.size.height)), by: 6).filter { height in
+            try [-45, 0, 45].contains { offset in
+                let x = undo.size.width / 2 + CGFloat(offset)
+                return try contrast(fill, pixel(x, undo.size.height - CGFloat(height), in: undo)) < 5
+            }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(heights.first), 106, "Undo must clear the sidebar status")
         try await Listing(entries: [Entry(doc)]).write(to: directory)
-        try await show("Document", Browser(space: space))
+        let reading = Shelf(space)
+        try await show("Document", Browser(shelf: reading))
         func editor(in view: UIView) -> UITextView? {
             if let editor = view as? UITextView, editor.accessibilityLabel == "Document" { return editor }
             for child in view.subviews { if let found = editor(in: child) { return found } }
@@ -226,5 +255,19 @@ final class ScreenTests: XCTestCase {
             XCTAssertEqual(view.textContainerInset.top, 20, accuracy: 0.5)
         }
         XCTAssertNotNil(UIFont(name: "JetBrainsMono-Regular", size: 15))
+
+        let deleted = try await reading.delete(Entry(doc)) { true }
+        for _ in 0..<50 where view.isEditable { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(editor(in: window) === view)
+        XCTAssertEqual(view.text, source)
+        XCTAssertFalse(view.isEditable)
+        // The offline worker may already have attempted the delete. In that
+        // case the server must settle the queued restore before editing resumes.
+        let queued = try await reading.undoDeletion(deleted)
+        let shouldAllowEditing = !queued
+        for _ in 0..<50 where view.isEditable != shouldAllowEditing { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(editor(in: window) === view)
+        XCTAssertEqual(view.text, source)
+        XCTAssertEqual(view.isEditable, shouldAllowEditing)
     }
 }

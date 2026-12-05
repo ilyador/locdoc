@@ -39,6 +39,9 @@ struct PageHeader<Actions: View>: View {
 
 struct DocumentScreen: View {
     let shelf: Shelf
+    let restoring: Bool
+    let restore: (FileDeletion) -> Void
+    let pending: () -> Void
     @Binding var drawer: Bool
     @Binding var appearanceOpen: Bool
     @State private var session: SyncSession
@@ -56,14 +59,25 @@ struct DocumentScreen: View {
     @Environment(\.keyboardVisible) private var keyboardVisible
     @Environment(\.scenePhase) private var phase
 
-    init(id: String, shelf: Shelf, drawer: Binding<Bool>, appearanceOpen: Binding<Bool>) {
+    init(
+        id: String, shelf: Shelf, drawer: Binding<Bool>, appearanceOpen: Binding<Bool>,
+        restoring: Bool, restore: @escaping (FileDeletion) -> Void, pending: @escaping () -> Void
+    ) {
         self.shelf = shelf
+        self.restoring = restoring
+        self.restore = restore
+        self.pending = pending
         _drawer = drawer
         _appearanceOpen = appearanceOpen
-        _session = State(initialValue: SyncSession(id: id, api: shelf.space.api, directory: shelf.space.directory))
+        _session = State(
+            initialValue: SyncSession(id: id, api: shelf.space.api, directory: shelf.space.directory) {
+                shelf.allowsEditing(id)
+            })
     }
 
-    private var entry: Entry? { shelf.entries.first { $0.id == session.id } }
+    private var entry: Entry? {
+        shelf.entries.first { $0.id == session.id } ?? shelf.openDeletion?.removed.first { $0.id == session.id }
+    }
     private var path: String { entry?.path ?? session.document?.path ?? "" }
     private func showing(_ target: Panel) -> Binding<Bool> {
         Binding(
@@ -78,25 +92,28 @@ struct DocumentScreen: View {
             PageHeader(
                 title: (path as NSString).lastPathComponent,
                 modified: shelf.space.single == nil ? entry?.modified : nil, drawer: $drawer
-            ) { actions }
+            ) { if shelf.openDeletion == nil { actions } }
+            if let deletion = shelf.openDeletion { trashNotice(deletion) }
             if session.ready {
                 NativeEditor(
                     session: session, api: shelf.space.api, id: session.id, path: path,
-                    canComment: true, name: shelf.space.name, directory: shelf.space.directory,
+                    trashed: shelf.openDeletion != nil, name: shelf.space.name, directory: shelf.space.directory,
                     entries: shelf.entries, openDocument: { shelf.selection = [$0] },
                     controls: controls, showLink: { panel = .link($0, $1) },
                     commentsOpen: $commentsOpen, optionsOpen: showing(.options), command: $command,
                     appearanceOpen: $appearanceOpen)
             } else {
                 Spacer()
-                if let error = session.error {
-                    Button(error) { session.retry() }.padding().foregroundStyle(LD.warning)
-                } else {
-                    ProgressView()
+                if shelf.openDeletion == nil {
+                    if let error = session.error {
+                        Button(error) { session.retry() }.padding().foregroundStyle(LD.warning)
+                    } else {
+                        ProgressView()
+                    }
                 }
                 Spacer()
             }
-            if !appearanceOpen && !keyboardVisible {
+            if shelf.openDeletion == nil && !appearanceOpen && !keyboardVisible {
                 DocumentFooter(
                     session: session, format: (path as NSString).pathExtension.lowercased(),
                     help: showing(.help), options: showing(.options)
@@ -162,9 +179,59 @@ struct DocumentScreen: View {
         }
         .task(id: shelf.openCheck(session)) { await shelf.prepareOpen(session) }
         .onChange(of: shelf.space.name) { _, name in session.setName(name) }
+        .onChange(of: shelf.openDeletion?.id) { _, deletion in
+            if deletion == nil {
+                session.retry()
+            } else {
+                panel = nil
+                commentsOpen = false
+                appearanceOpen = false
+            }
+        }
         .onChange(of: phase) { old, next in
             if old != .active && next == .active && session.error != nil { session.retry() }
         }
+    }
+
+    private func trashNotice(_ deletion: FileDeletion) -> some View {
+        let folder = deletion.entry.folder
+        let queued = shelf.fileChanges.first { $0.restoringID == deletion.id }
+        return HStack(spacing: 10) {
+            Glyph("Trash", 16).foregroundStyle(LD.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                if folder {
+                    Text("This document is in Recently deleted with the folder")
+                    Text(verbatim: deletion.entry.isolatedFilename + ".").lineLimit(1).truncationMode(.middle)
+                } else {
+                    Text("This document is in Recently deleted.")
+                }
+                if let queued {
+                    Text(queued.error == nil ? "Restore queued." : "Restore needs attention.")
+                } else if shelf.deletionConfirmed {
+                    Text("Links and MCP access are paused until you restore it.")
+                } else {
+                    Text("Links and MCP access pause when deletion syncs.")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                if queued != nil { pending() } else { restore(deletion) }
+            } label: {
+                HStack(spacing: 6) {
+                    if queued != nil {
+                        Text("Pending changes")
+                    } else {
+                        Glyph("ArrowCounterClockwise", 16)
+                        Text(restoring ? "Restoring…" : folder ? "Restore folder" : "Restore")
+                    }
+                }
+                .font(LD.font(14, .medium)).padding(.horizontal, 10).frame(height: 36)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(restoring).fixedSize()
+        }
+        .font(LD.font(12)).foregroundStyle(LD.secondary)
+        .padding(.horizontal, 13).padding(.vertical, 8)
+        .background(LD.subtle).overlay(alignment: .bottom) { LD.line.frame(height: 1) }
     }
 
     @ViewBuilder private var actions: some View {

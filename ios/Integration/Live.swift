@@ -294,11 +294,28 @@ struct Live {
             let id = file.id
         else { throw SyncFailure("Missing Undo fixture") }
 
+        // Lock user input while the last edit is still awaiting its receipt.
+        // Otherwise deletion either loses that edit or waits indefinitely.
+        var writable = true
+        let editor = SyncSession(id: id, api: owner, directory: directory) { writable }
+        let worker = Task { await editor.run() }
+        defer { worker.cancel() }
+        try await until("Open before delete", editor) { editor.canPrepareOffline && editor.editable }
+        let edit = TextEdit(range: NSRange(location: 0, length: 0), text: "Before delete\n")
+        try require(editor.edit(edit), "Initial edit failed")
+        writable = false
+        try require(!editor.edit(edit) && !editor.canUndo, "Deleted document still accepts input")
+        try await until("Receipt while read-only", editor) { editor.canPrepareOffline }
+
         // The listing can reconcile and retire the delete before the user taps Undo.
-        let removal = try await queue.enqueue(kind: "delete-folder", entry: parent, path: folder, entries: base)
+        let removal = try await queue.enqueue(kind: "delete-folder", entry: parent, path: folder, entries: base).id
         try await queue.replay(api: owner, pending: [])
         let absent = try await owner.tree(tag: nil)?.entries ?? []
         try require(!absent.contains { $0.id == id }, "Folder was not removed")
+        guard let receipt = try await queue.confirmedDeletion(of: id) else {
+            throw SyncFailure("Missing selected folder receipt")
+        }
+        try require(receipt.id == removal && editor.text.hasPrefix(edit.text), "Lost the open document")
         try await queue.reconciled()
         try await queue.enqueue(
             kind: "restore", entry: nil, path: folder, entries: absent, trashID: removal, undoEntries: [parent, file])
@@ -306,12 +323,18 @@ struct Live {
         try require(projected.contains { $0.id == id }, "Undo lost the local copy after reconciliation")
         try await queue.replay(api: owner, pending: [])
         try await queue.reconciled()
+        writable = true
+        editor.retry()
+        try await until("Restore open document", editor) { editor.canPrepareOffline && editor.editable }
+        worker.cancel()
+        await worker.value
 
         // After a timeout, the delete may have reached the server or still
         // be in flight. Undo must work even if a newer local edit is waiting.
         let before: Document = try await owner.get("/api/docs/\(id)")
+        try require(before.content.hasPrefix(edit.text), "Restore lost the edit queued before deletion")
         for applied in [false, true] {
-            let request = try await queue.enqueue(kind: "delete-file", entry: file, path: file.path, entries: [file])
+            let request = try await queue.enqueue(kind: "delete-file", entry: file, path: file.path, entries: [file]).id
             do { try await queue.replay(api: offline, pending: []) } catch is URLError {}
             let command = ["id": request, "kind": "delete-file", "document": id, "from": file.path, "path": file.path]
             let body = try JSONEncoder().encode(command)

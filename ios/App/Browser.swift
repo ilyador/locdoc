@@ -167,18 +167,20 @@ struct Browser: View {
     }
     @State private var panel: Panel?
     @State private var details = false
-    @State private var notice: FileNotice?
-    @State private var lastDeletion: FileDeletion?
-    @State private var deleting = false
-    @State private var restoring = false
+    @State private var footerHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var signingOut = false
     @State private var problem: String?
     @FocusState private var searching: Bool
 
     init(space: Workspace, drawerOpen: Bool = false, byDate: Bool? = nil) {
+        self.init(shelf: Shelf(space), drawerOpen: drawerOpen, byDate: byDate)
+    }
+
+    init(shelf: Shelf, drawerOpen: Bool = false, byDate: Bool? = nil) {
+        let space = shelf.space
         _drawer = State(initialValue: drawerOpen)
-        _shelf = State(initialValue: Shelf(space))
+        _shelf = State(initialValue: shelf)
         _byDate = State(
             initialValue: byDate ?? (UserDefaults.standard.object(forKey: "byDate") as? Bool) ?? space.owner)
         _expanded = State(
@@ -203,7 +205,11 @@ struct Browser: View {
             ZStack {
                 LD.surface.ignoresSafeArea()
                 if let id = selected {
-                    DocumentScreen(id: id, shelf: shelf, drawer: $drawer, appearanceOpen: $appearanceOpen).id(id)
+                    DocumentScreen(
+                        id: id, shelf: shelf, drawer: $drawer, appearanceOpen: $appearanceOpen,
+                        restoring: shelf.feedback.isRestoring(shelf.openDeletion), restore: restore,
+                        pending: { panel = .pending }
+                    ).id(id)
                 } else {
                     empty.background { DrawerEdge() }
                 }
@@ -223,24 +229,28 @@ struct Browser: View {
                 sharedNote
             }
             // Keep the footer laid out offscreen so it slides with the drawer.
-            if !searching && draft == nil { footer }
+            if !searching && draft == nil {
+                footer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
+            }
         }
         .overlay(alignment: .bottom) {
             ZStack {
-                if let notice {
+                if let notice = shelf.feedback.notice {
                     FileToast(
-                        notice: notice, restoring: restoring,
+                        notice: notice, restoring: shelf.feedback.isRestoring(notice.undo),
                         undo: {
-                            if self.notice?.id == notice.id { undoDeletion() }
+                            if shelf.feedback.notice?.id == notice.id, let deletion = notice.undo { restore(deletion) }
                         }
                     ) {
-                        if self.notice?.id == notice.id { self.notice = nil }
+                        shelf.feedback.dismiss(notice.id)
                     }
                     .id(notice.id)
                     .transition(reduced ? .identity : PresentationMotion.panel)
                 }
             }
-            .animation(reduced ? nil : .easeOut(duration: 0.18), value: notice?.id)
+            .padding(.bottom, drawer && !searching && draft == nil ? footerHeight + 8 : 45)
+            .animation(reduced ? nil : .easeOut(duration: 0.18), value: shelf.feedback.notice?.id)
+            .animation(PresentationMotion.animation(open: drawer, reduced: reduced), value: drawer)
         }
         .overlayPreferenceValue(MenuAnchor.self) { anchor in
             if let menu, let anchor {
@@ -283,8 +293,7 @@ struct Browser: View {
         .onChange(of: panel) { _, next in
             if next == .trash || next == .pending {
                 // Both can independently restore or cancel the queued item.
-                lastDeletion = nil
-                notice = nil
+                shelf.feedback.clear()
             }
         }
         .onChange(of: expanded) { _, paths in
@@ -294,8 +303,8 @@ struct Browser: View {
         .background {
             if space.single == nil && panel == nil {
                 Group {
-                    if drawer && !searching && draft == nil && lastDeletion != nil {
-                        Button("Undo delete", action: undoDeletion).keyboardShortcut("z", modifiers: .command)
+                    if drawer && !searching && draft == nil, let deletion = shelf.feedback.shortcut {
+                        Button("Undo delete") { restore(deletion) }.keyboardShortcut("z", modifiers: .command)
                     }
                     Button("Find a document", action: find).keyboardShortcut("k", modifiers: .control)
                     Button("Find a document", action: find).keyboardShortcut("k", modifiers: .command)
@@ -403,7 +412,7 @@ struct Browser: View {
             RoundedRectangle(cornerRadius: 6).strokeBorder(
                 searching ? LD.accent : LD.line, lineWidth: searching ? 2 : 1)
         }
-        .padding(.horizontal, SidebarSpacing.edge).padding(.bottom, 10)
+        .padding(.horizontal, SidebarSpacing.edge).padding(.bottom, 6)
     }
 
     private func tab(_ label: String, date: Bool) -> some View {
@@ -425,17 +434,18 @@ struct Browser: View {
                 Button {
                     create(true, in: parent)
                 } label: {
-                    Glyph("Folder", 16).frame(width: 32, height: 32)
+                    Glyph("Folder", 16).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(draft != nil).accessibilityLabel("New folder")
                 Button {
                     create(false, in: byDate ? "" : parent)
                 } label: {
-                    Glyph("Plus", 16).frame(width: 32, height: 32)
+                    Glyph("Plus", 16).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(draft != nil).accessibilityLabel("New document")
             }
-        }.foregroundStyle(LD.secondary).padding(.bottom, 1)
-            .background(alignment: .bottom) { LD.line.frame(height: 1) }
-            .padding(.horizontal, SidebarSpacing.edge).padding(.bottom, 6)
+        }.frame(height: 44).foregroundStyle(LD.secondary).padding(.bottom, 1)
+            // The larger hit areas extend into the space around the original divider.
+            .background(alignment: .bottom) { LD.line.frame(height: 1).padding(.bottom, 4).padding(.trailing, 6) }
+            .padding(.leading, SidebarSpacing.edge).padding(.trailing, SidebarSpacing.edge - 6).padding(.bottom, 2)
     }
 
     private func tree(active: Bool) -> some View {
@@ -588,46 +598,46 @@ struct Browser: View {
     }
 
     private func delete(_ entry: Entry) {
-        guard !deleting && !restoring else { return }
-        deleting = true
+        let request = shelf.feedback.beginDelete()
         let generation = library.generation
         Task {
-            defer { deleting = false }
             do {
                 let deletion = try await shelf.delete(entry) { library.generation == generation }
                 guard library.generation == generation else { return }
                 if entry.folder {
                     expanded = expanded.filter { $0 != entry.path && !$0.hasPrefix(entry.path + "/") }
                 }
-                guard panel != .trash && panel != .pending else { return }
-                lastDeletion = deletion
-                notice = FileNotice(message: deletion.message, undo: true)
+                shelf.feedback.deleted(deletion, request: request)
             } catch {
-                notice = FileNotice(
-                    message: "Could not delete \(entry.isolatedFilename). \(error.localizedDescription)", failed: true)
+                guard library.generation == generation else { return }
+                shelf.feedback.failed(
+                    FileNotice(
+                        name: entry.isolatedFilename, result: "Could not delete. \(error.localizedDescription)",
+                        failed: true))
             }
         }
     }
 
-    private func undoDeletion() {
-        guard !deleting && !restoring, let deletion = lastDeletion else { return }
-        restoring = true
+    private func restore(_ deletion: FileDeletion) {
+        guard shelf.feedback.beginRestore(deletion) else { return }
         let generation = library.generation
         Task {
-            defer { restoring = false }
-            let name = deletion.entry.isolatedFilename
+            defer { shelf.feedback.endRestore(deletion) }
             do {
-                try await shelf.undoDeletion(deletion) { library.generation == generation }
-                guard library.generation == generation, lastDeletion?.id == deletion.id else { return }
+                let queued = try await shelf.undoDeletion(deletion)
+                guard library.generation == generation else { return }
                 var parent = deletion.entry.parent
                 while !parent.isEmpty {
                     expanded.insert(parent)
                     parent = parentFolder(parent)
                 }
-                lastDeletion = nil
-                notice = FileNotice(message: "Restored \(name).")
+                shelf.feedback.restored(deletion, queued: queued)
             } catch {
-                notice = FileNotice(message: "Could not restore \(name). \(error.localizedDescription)", failed: true)
+                guard library.generation == generation else { return }
+                shelf.feedback.failed(
+                    FileNotice(
+                        name: deletion.entry.isolatedFilename, result: "Could not restore. \(error.localizedDescription)",
+                        failed: true), restoring: deletion)
             }
         }
     }

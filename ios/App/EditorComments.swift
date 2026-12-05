@@ -146,7 +146,6 @@ struct EditorComments: View {
     let id: String
     let cache: EditorCache
     let name: String
-    let canComment: Bool
     let font: Font
     @Binding var composing: Bool
     let marker: EditorAnchor.Position.ID?
@@ -199,7 +198,7 @@ struct EditorComments: View {
                 }
                 if thread.id.hasPrefix("local-") {
                     Text("Waiting to sync").foregroundStyle(LD.muted)
-                } else if !thread.resolved && canComment {
+                } else if !thread.resolved {
                     if replying || !model.body(thread.id).isEmpty {
                         composer(thread.id)
                     } else {
@@ -220,7 +219,7 @@ struct EditorComments: View {
                     Spacer()
                     Button("Close", action: close)
                 }
-            } else if canComment {
+            } else {
                 composer("")
             }
         }

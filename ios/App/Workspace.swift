@@ -231,6 +231,7 @@ struct Listing: Codable {
     var tag: String?
     var received: Bool?
     var singlePermission: String?
+    var openDeletion: FileDeletion?
 
     // Direct links have no tree endpoint. Keep the filename (including the
     // editor format), widget date and drawer permission together across opens.
@@ -339,6 +340,7 @@ struct CreationChecks {
 }
 
 @MainActor @Observable final class Shelf {
+    var feedback = FileFeedback()
     var space: Workspace
     let files: FileQueue
     var fileChanges: [FileQueue.Item] = []
@@ -410,10 +412,23 @@ struct CreationChecks {
     }
     var pending: Set<String> = []
     var notice: String?
-    private(set) var selectionRevision = 0
+    var openDeletion: FileDeletion?
+    private var checkedSelection: String?
+
+    var deletionConfirmed: Bool {
+        openDeletion != nil && listing.openDeletion?.id == openDeletion?.id
+    }
+
+    func allowsEditing(_ id: String) -> Bool {
+        checkedSelection == id && openDeletion == nil
+    }
+
     var selection: [String] {
         didSet {
-            selectionRevision += 1
+            if oldValue.last != selection.last {
+                checkedSelection = nil
+                openDeletion = nil
+            }
             openProblem = nil
             UserDefaults.standard.set(selection.last, forKey: space.id.uuidString)
         }
@@ -459,17 +474,32 @@ struct CreationChecks {
         refresh()
     }
 
-    private func local() async throws {
+    func loadLocal() async throws {
+        if !loaded {
+            let saved = try await Listing.read(from: space.directory)
+            try Task.checkCancellation()
+            let stored = try await SyncStore(directory: space.directory).offlineCopies()
+            try Task.checkCancellation()
+            copies = stored
+            listing = saved
+            indexVersions()
+            loaded = true
+        }
+        let revision = refreshID
+        let selected = selection.last
         let directory = space.directory
         let local = try await SyncSession.localDocuments(directory: directory).map(Entry.init)
         let ids = Set(listing.entries.compactMap(\.id))
         let missing = local.filter { !($0.id.map(ids.contains) ?? false) }
-        let next = try await files.project(listing.entries + missing)
-        let changes = try await files.items()
         let comments = try await CommentJournal.shared.pending(directory)
         let dirty = try await SyncSession.pendingIDs(directory: directory)
+        let snapshot = try await files.snapshot(listing.entries + missing, selected: selected, saved: listing.openDeletion)
         try Task.checkCancellation()
-        fileChanges = changes
+        guard revision == refreshID, selected == selection.last else { throw CancellationError() }
+        let next = snapshot.entries
+        fileChanges = snapshot.items
+        if openDeletion?.id != snapshot.deletion?.id { openDeletion = snapshot.deletion }
+        checkedSelection = selected
         self.comments = comments
         if next != entries || widgetRevision == 0 {
             entries = next
@@ -477,6 +507,31 @@ struct CreationChecks {
         }
         if pending != dirty { pending = dirty }
         projected = true
+    }
+
+    // Save the selected receipt before reconciliation retires the delete.
+    // Keep it during a queued restore so cancelling that restore can still
+    // recover the original even after navigating away and coming back.
+    private func rememberDeletion() async throws {
+        var receipt: FileDeletion?
+        if let selected = selection.last, versions[selected] == nil {
+            receipt = try await files.confirmedDeletion(of: selected)
+            try Task.checkCancellation()
+            if receipt == nil, let current = openDeletion, current.contains(selected) {
+                let restoring = fileChanges.contains { $0.restoringID == current.id }
+                let deleting = fileChanges.contains { $0.id == current.id }
+                if listing.openDeletion?.id == current.id || (restoring && !deleting) { receipt = current }
+            }
+        }
+        if receipt == nil, let saved = listing.openDeletion,
+            fileChanges.contains(where: { $0.restoringID == saved.id })
+        {
+            receipt = saved
+        }
+        if listing.openDeletion?.id != receipt?.id {
+            listing.openDeletion = receipt
+            changedListing = true
+        }
     }
 
     func run() async {
@@ -519,17 +574,7 @@ struct CreationChecks {
         }
         while !Task.isCancelled {
             do {
-                if !loaded {
-                    let saved = try await Listing.read(from: directory)
-                    try Task.checkCancellation()
-                    let stored = try await SyncStore(directory: directory).offlineCopies()
-                    try Task.checkCancellation()
-                    copies = stored
-                    listing = saved
-                    indexVersions()
-                    loaded = true
-                }
-                try await local()
+                try await loadLocal()
                 var failures: [String] = []
                 for id in pending where id != selection.last {
                     try Task.checkCancellation()
@@ -550,6 +595,7 @@ struct CreationChecks {
                 let confirmed = space.owner ? try await store.confirmedCreations() : []
                 try await refreshListing(failures: &failures)
                 try Task.checkCancellation()
+                try await rememberDeletion()
                 if listing.received != true {
                     listing.received = true
                     changedListing = true
@@ -576,7 +622,7 @@ struct CreationChecks {
                 }
                 try Task.checkCancellation()
                 try await files.reconciled()
-                try await local()
+                try await loadLocal()
                 notice = failures.first
                 signal.yield(())
             } catch {

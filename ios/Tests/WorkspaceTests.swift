@@ -53,27 +53,105 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(pending)
 
         let first = try await shelf.delete(folder) { true }
-        XCTAssertTrue(first.message.contains("and 1 document moved to Recently deleted."))
-        XCTAssertEqual(shelf.selection, ["outside"])
+        XCTAssertEqual(first.result, "Moved to Recently deleted with 1 document.")
+        XCTAssertEqual(shelf.selection, ["inside"])
+        XCTAssertEqual(shelf.openDeletion, first)
         let remaining = try await shelf.files.project(shelf.entries)
         XCTAssertEqual(remaining, [outside])
 
         shelf.entries = remaining
-        try await shelf.undoDeletion(first) { true }
+        try await shelf.undoDeletion(first)
         XCTAssertEqual(shelf.selection, ["inside"])
+        XCTAssertNil(shelf.openDeletion)
 
         shelf.entries = [folder, inside, outside]
         let second = try await shelf.delete(folder) { true }
         shelf.entries = remaining
         shelf.selection = ["another"]
         shelf.selection = ["outside"]
-        try await shelf.undoDeletion(second) { true }
+        XCTAssertNil(shelf.openDeletion)
+        try await shelf.undoDeletion(second)
         XCTAssertEqual(shelf.selection, ["outside"])
 
         try await shelf.delete(outside) { false }
         XCTAssertEqual(shelf.selection, ["outside"])
+        XCTAssertNil(shelf.openDeletion)
         let projected = try await shelf.files.project(remaining)
         XCTAssertTrue(projected.isEmpty)
+    }
+
+    @MainActor
+    func testOpenTrashSurvivesRelaunchAndRestoresByIdentity() async throws {
+        let api = API(origin: URL(string: "http://localhost:1")!, token: nil)
+        let space = Workspace(id: UUID(), scope: "fixture", api: api, name: "Alex", folder: nil, single: nil)
+        defer {
+            UserDefaults.standard.removeObject(forKey: space.id.uuidString)
+            try? FileManager.default.removeItem(at: space.directory)
+        }
+        let original = Entry(.empty(id: "original", path: "Notes.md", state: ""))
+        let replacement = Entry(.empty(id: "other", path: original.path, state: ""))
+        let shelf = Shelf(space)
+        shelf.entries = [original]
+        shelf.selection = ["original"]
+        let deletion = try await shelf.delete(original) { true }
+        try await Listing(entries: [original], received: true).write(to: space.directory)
+
+        func reopen() async throws -> Shelf {
+            let reopened = Shelf(space)
+            try await reopened.loadLocal()
+            XCTAssertEqual(reopened.selection, ["original"])
+            return reopened
+        }
+
+        let queued = try await reopen()
+        XCTAssertEqual(queued.openDeletion, deletion)
+        XCTAssertFalse(queued.allowsEditing("original"))
+        let awaitsServer = try await queued.undoDeletion(deletion)
+        XCTAssertFalse(awaitsServer)
+        XCTAssertTrue(queued.allowsEditing("original"))
+
+        // After reconciliation the receipt lives with the tree. A new
+        // document with the old filename must never clear the restore notice.
+        try await Listing(entries: [replacement], received: true, openDeletion: deletion).write(to: space.directory)
+        let settled = try await reopen()
+        XCTAssertEqual(settled.openDeletion, deletion)
+        XCTAssertFalse(settled.allowsEditing("original"))
+        // The projected restore can fail after the phone reconnects, for
+        // example if another client has occupied the destination in the meantime.
+        try await Listing(received: true, openDeletion: deletion).write(to: space.directory)
+        let available = try await reopen()
+        let pending = try await available.undoDeletion(deletion)
+        XCTAssertTrue(pending)
+        do {
+            try await settled.files.replay(api: api, pending: [])
+            XCTFail("The fixture server must be unreachable")
+        } catch {}
+        let waiting = try await reopen()
+        XCTAssertEqual(waiting.entries, [original])
+        XCTAssertEqual(waiting.openDeletion, deletion)
+        XCTAssertFalse(waiting.allowsEditing("original"))
+        let restore = try XCTUnwrap(waiting.fileChanges.first)
+        XCTAssertEqual(restore.restoringID, deletion.id)
+        XCTAssertNotNil(restore.error)
+        waiting.selection = ["another"]
+        try await waiting.loadLocal()
+        XCTAssertNil(waiting.openDeletion)
+        waiting.selection = ["original"]
+        XCTAssertFalse(waiting.allowsEditing("original"))
+        try await waiting.loadLocal()
+        XCTAssertEqual(waiting.openDeletion, deletion)
+        XCTAssertFalse(waiting.allowsEditing("original"))
+        let projected = try await waiting.files.snapshot([], selected: "original", saved: nil)
+        XCTAssertEqual(projected.deletion, deletion)
+        try await waiting.files.cancel(id: restore.id)
+        let cancelled = try await reopen()
+        XCTAssertEqual(cancelled.openDeletion, deletion)
+        XCTAssertTrue(cancelled.fileChanges.isEmpty)
+
+        try await Listing(entries: [original], received: true, openDeletion: deletion).write(to: space.directory)
+        let restored = try await reopen()
+        XCTAssertNil(restored.openDeletion)
+        XCTAssertTrue(restored.allowsEditing("original"))
     }
 
     func testDirectShareRefusalPersistsUntilAccessReturns() async throws {

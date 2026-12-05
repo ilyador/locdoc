@@ -10,7 +10,7 @@ struct NativeEditor: View {
     let api: API
     let id: String
     let path: String
-    let canComment: Bool
+    let trashed: Bool
     let name: String
     let directory: URL
     let entries: [Entry]
@@ -39,7 +39,7 @@ struct NativeEditor: View {
     @AppStorage private var scroll: Bool
 
     init(
-        session: SyncSession, api: API, id: String, path: String, canComment: Bool, name: String, directory: URL,
+        session: SyncSession, api: API, id: String, path: String, trashed: Bool, name: String, directory: URL,
         entries: [Entry], openDocument: @escaping (String) -> Void, controls: EditorControls,
         showLink: @escaping (EditorAnchor, String) -> Void, commentsOpen: Binding<Bool>,
         optionsOpen: Binding<Bool>, command: Binding<String?>, appearanceOpen: Binding<Bool>
@@ -48,7 +48,7 @@ struct NativeEditor: View {
         self.api = api
         self.id = id
         self.path = path
-        self.canComment = canComment
+        self.trashed = trashed
         self.name = name
         self.directory = directory
         self.entries = entries
@@ -73,8 +73,10 @@ struct NativeEditor: View {
     var body: some View {
         GeometryReader { area in
             VStack(spacing: 0) {
-                toolbar
-                LD.line.frame(height: 1)
+                if !trashed {
+                    toolbar
+                    LD.line.frame(height: 1)
+                }
                 let wide = area.size.width > 850
                 let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 let fonts = EditorFonts.faces(face, api: api)
@@ -86,10 +88,10 @@ struct NativeEditor: View {
                             scroll: scroll, playing: playing), path: path, entries: entries
                     )
                     .overlay(alignment: .top) {
-                        if commentsOpen {
+                        if commentsOpen && !trashed {
                             EditorComments(
                                 model: discussions, api: api, id: id, cache: EditorCache(directory: directory),
-                                name: name, canComment: canComment,
+                                name: name,
                                 font: Font(EditorFonts.font(face, faces: fonts, size: CGFloat(size - 1))),
                                 composing: $composing, marker: controls.marker, locate: { controls.noteAnchor = $0 },
                                 close: { commentsOpen = false }
@@ -140,7 +142,7 @@ struct NativeEditor: View {
                         }.padding(.horizontal, 12)
                     }.frame(height: 44)
                 }
-                if appearanceOpen {
+                if appearanceOpen && !trashed {
                     EditorAppearance(
                         face: $face, size: $size, height: $height, spacing: $spacing,
                         scroll: $scroll, script: format == "fountain", api: api
@@ -156,7 +158,7 @@ struct NativeEditor: View {
         .onDisappear { controls.saveReading?() }
         .onChange(of: controls.dismissNote) { _, _ in commentsOpen = false }
         .onChange(of: controls.marker) { _, marker in
-            if marker != nil {
+            if marker != nil && !trashed {
                 composing = false
                 commentsOpen = true
             }
@@ -180,7 +182,7 @@ struct NativeEditor: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if tableOpen {
+            if tableOpen && !trashed {
                 Color.clear.contentShape(Rectangle()).onTapGesture { tableOpen = false }
                 EditorTable(close: { tableOpen = false }) { rows, columns in
                     let header = "| " + (1...columns).map { "Column \($0)" }.joined(separator: " | ") + " |"

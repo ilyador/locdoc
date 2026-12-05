@@ -9,59 +9,45 @@ extension Entry {
     }
 }
 
-struct FileDeletion {
-    let id: String
-    let entry: Entry
-    let removed: [Entry]
-    let previous: String?
-    let selectionRevision: Int
-
-    var message: String {
+extension FileDeletion {
+    var result: String {
         let count = removed.lazy.compactMap(\.id).count
-        let documents = entry.folder && count > 0 ? " and \(count) " + (count == 1 ? "document" : "documents") : ""
-        return entry.isolatedFilename + documents + " moved to Recently deleted."
+        let documents = entry.folder && count > 0 ? " with \(count) " + (count == 1 ? "document" : "documents") : ""
+        return "Moved to Recently deleted" + documents + "."
     }
 }
 
 extension Shelf {
     @discardableResult
     func delete(_ entry: Entry, stillCurrent: () -> Bool) async throws -> FileDeletion {
-        let revision = selectionRevision
-        let previous = selection.last
         let removed = entries.filter { item in
             if entry.folder { return item.path == entry.path || item.path.hasPrefix(entry.path + "/") }
             return item.id == entry.id
         }
         let id = try await files.enqueue(
             kind: entry.folder ? "delete-folder" : "delete-file", entry: entry,
-            path: entry.path, entries: entries)
+            path: entry.path, entries: entries).id
+        let deletion = FileDeletion(id: id, entry: entry, removed: removed)
+        if stillCurrent(), deletion.contains(selection.last) { openDeletion = deletion }
         refresh()
-        var reopen: String?
-        if stillCurrent(), selectionRevision == revision, let previous {
-            let ids = Set(removed.compactMap(\.id))
-            if ids.contains(previous) {
-                selection = entries.lazy.compactMap(\.id).first { !ids.contains($0) }.map { [$0] } ?? []
-                reopen = previous
-            }
-        }
-        return FileDeletion(
-            id: id, entry: entry, removed: removed, previous: reopen, selectionRevision: selectionRevision)
+        return deletion
     }
 
-    func undoDeletion(_ deletion: FileDeletion, stillCurrent: () -> Bool) async throws {
-        try await files.enqueue(
+    @discardableResult
+    func undoDeletion(_ deletion: FileDeletion) async throws -> Bool {
+        let restore = try await files.enqueue(
             kind: "restore", entry: nil, path: deletion.entry.path, entries: entries,
             trashID: deletion.id, undoEntries: deletion.removed)
+        if !restore.queued && openDeletion?.id == deletion.id { openDeletion = nil }
         refresh()
-        if stillCurrent(), selectionRevision == deletion.selectionRevision, let previous = deletion.previous {
-            selection = [previous]
-        }
+        return restore.queued
     }
 
     func move(_ entry: Entry, to path: String) async throws {
         guard path != entry.path else { return }
         try await files.enqueue(
             kind: entry.folder ? "move-folder" : "move-file", entry: entry, path: path, entries: entries)
+        feedback.forgetShortcut()
         refresh()
     }
 
@@ -85,6 +71,7 @@ extension Shelf {
                     body: JSONEncoder().encode(["path": path]))
                 let copy = try JSONDecoder().decode(Copy.self, from: data)
                 refresh()
+                feedback.forgetShortcut()
                 return copy.id
             } catch let error as APIError where error.status == 409 && retries < 3 { retries += 1 }
         }
@@ -236,6 +223,7 @@ struct InlineFileName: View {
                     UserDefaults.standard.set(
                         "." + (target as NSString).pathExtension.lowercased(), forKey: "newDocumentSuffix")
                 }
+                if draft.creating { shelf.feedback.forgetShortcut() }
                 shelf.refresh()
                 finish(shelf.selection == previous ? open : nil)
             } catch {
@@ -461,11 +449,85 @@ struct WorkspacePanel: View {
     }
 }
 
+// The visible Undo always belongs to its message. The keyboard fallback
+// survives dismissal only until another file change succeeds.
+struct FileFeedback {
+    private var messages = [FileNotice]()
+    private var fallback: FileDeletion?
+    private var restoring = Set<String>()
+    private var sequence = 0
+    private var latestDelete = 0
+    private var shortcutCleared = 0
+
+    var notice: FileNotice? { messages.first }
+    var shortcut: FileDeletion? { notice?.undo ?? fallback }
+
+    mutating func forgetShortcut() {
+        fallback = nil
+        shortcutCleared = sequence
+    }
+
+    mutating func clear() {
+        forgetShortcut()
+        latestDelete = sequence
+        messages.removeAll()
+    }
+
+    mutating func beginDelete() -> Int {
+        sequence += 1
+        return sequence
+    }
+
+    mutating func deleted(_ deletion: FileDeletion, request: Int) {
+        guard request > latestDelete else { return }
+        latestDelete = request
+        if request > shortcutCleared { fallback = deletion }
+        // Keep errors readable even if an earlier operation finishes late.
+        // Only the latest successful deletion offers Undo.
+        messages.removeAll { !$0.failed }
+        messages.append(FileNotice(name: deletion.entry.isolatedFilename, result: deletion.result, undo: deletion))
+    }
+
+    func isRestoring(_ deletion: FileDeletion?) -> Bool {
+        guard let deletion else { return false }
+        return restoring.contains(deletion.id)
+    }
+
+    mutating func beginRestore(_ deletion: FileDeletion) -> Bool {
+        restoring.insert(deletion.id).inserted
+    }
+
+    mutating func endRestore(_ deletion: FileDeletion) {
+        restoring.remove(deletion.id)
+    }
+
+    mutating func restored(_ deletion: FileDeletion, queued: Bool) {
+        if fallback?.id == deletion.id { fallback = nil }
+        messages.removeAll { $0.undo?.id == deletion.id }
+        if messages.isEmpty {
+            let result = queued ? "Restore queued." : "Restored."
+            messages.append(FileNotice(name: deletion.entry.isolatedFilename, result: result))
+        }
+    }
+
+    mutating func failed(_ failure: FileNotice, restoring deletion: FileDeletion? = nil) {
+        messages.removeAll { !$0.failed && ($0.undo == nil || $0.undo?.id == deletion?.id) }
+        messages.append(failure)
+    }
+
+    mutating func dismiss(_ id: UUID) {
+        if notice?.id == id { messages.removeFirst() }
+    }
+}
+
 struct FileNotice: Identifiable {
     let id = UUID()
-    let message: String
-    var undo = false
+    let name: String
+    let result: String
+    var undo: FileDeletion?
     var failed = false
+
+    var message: String { "\(name). \(result)" }
 }
 
 struct FileToast: View {
@@ -486,32 +548,42 @@ struct FileToast: View {
                     notice.failed
                         ? Color(red: 242 / 255, green: 206 / 255, blue: 143 / 255)
                         : Color(red: 195 / 255, green: 222 / 255, blue: 239 / 255))
-            Text(verbatim: notice.message).lineLimit(4)
-            if notice.undo {
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: notice.name).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: notice.result).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: notice.message))
+            if notice.undo != nil {
                 Button(action: undo) {
                     Text(restoring ? "Restoring…" : "Undo")
                         .font(LD.font(14, .medium)).padding(.horizontal, 10).frame(height: 28)
                         .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                         .padding(.vertical, 8).contentShape(Rectangle())
-                }.disabled(restoring)
+                }.fixedSize().disabled(restoring)
             }
             Button(action: dismiss) {
-                Glyph("X", 14).frame(width: 32, height: 44).contentShape(Rectangle())
+                Glyph("X", 14).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("Dismiss notification")
         }
         .font(LD.font(14)).foregroundStyle(.white).buttonStyle(.plain)
-        .padding(.leading, 15).padding(.trailing, 5).padding(.vertical, 2)
+        .padding(.leading, 15).padding(.vertical, 2)
         .background(Color(red: 45 / 255, green: 65 / 255, blue: 83 / 255), in: RoundedRectangle(cornerRadius: 7))
         .shadow(color: .black.opacity(0.13), radius: 15, y: 7)
-        .padding(.horizontal, 14).padding(.bottom, 45)
+        .padding(.horizontal, 14)
         .onHover { hovered = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityFocused($focused)
         .accessibilityAction(.escape, dismiss)
-        .onAppear { UIAccessibility.post(notification: .announcement, argument: notice.message) }
+        .onAppear {
+            let announcement = notice.message + (notice.undo == nil ? "" : " Undo available.")
+            UIAccessibility.post(notification: .announcement, argument: announcement)
+        }
         .task(id: held) {
             guard !held else { return }
-            do { try await Task.sleep(for: .seconds(notice.undo ? 10 : notice.failed ? 6 : 4)) } catch { return }
+            do { try await Task.sleep(for: .seconds(notice.undo != nil ? 10 : notice.failed ? 6 : 4)) } catch { return }
             if !Task.isCancelled { dismiss() }
         }
     }

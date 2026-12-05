@@ -9,6 +9,17 @@ extension Entry {
     }
 }
 
+struct FileDeletion: Codable, Equatable {
+    let id: String
+    let entry: Entry
+    let removed: [Entry]
+
+    func contains(_ document: String?) -> Bool {
+        guard let document else { return false }
+        return removed.contains { $0.id == document }
+    }
+}
+
 /// Freeze each request before projecting it. On a lost reply the server can
 /// recover its receipt only if the UUID and every command field are unchanged.
 actor FileQueue {
@@ -17,6 +28,12 @@ actor FileQueue {
         let title: String
         let error: String?
         let deletedPath: String?
+        let restoringID: String?
+    }
+
+    struct Submission: Sendable {
+        let id: String
+        let queued: Bool
     }
 
     private enum Kind: String, Codable {
@@ -44,6 +61,16 @@ actor FileQueue {
         var folderIdentity: String?
         var complete = false
         var error: String?
+
+        func deletion(of selected: String?) -> FileDeletion? {
+            // Undo carries the original entries after the delete receipt has
+            // retired. Reopening one of those projected rows must still lock it.
+            let restoring = command.kind == .restore && !complete
+            guard command.kind.deleting || restoring, let selected, removed.contains(where: { $0.id == selected }),
+                let entry = removed.first(where: { $0.path == command.path })
+            else { return nil }
+            return FileDeletion(id: restoring ? command.document : command.id, entry: entry, removed: removed)
+        }
 
         var title: String {
             switch command.kind {
@@ -156,13 +183,14 @@ actor FileQueue {
             { return [] }
         }
 
-        func change(_ file: URL, _ update: (inout [Record], String?) throws -> Void) throws {
+        func change<Result: Sendable>(_ file: URL, _ update: (inout [Record], String?) throws -> Result) throws -> Result {
             var records = try read(file)
-            try update(&records, sending[file])
+            let result = try update(&records, sending[file])
             try WorkspaceWrites.shared.check(file.deletingLastPathComponent())
             try FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(records).write(to: file, options: .atomic)
+            return result
         }
 
         func next(_ file: URL, queued: Set<String>, pending: Set<String>) throws -> (Command, Bool)? {
@@ -221,7 +249,7 @@ actor FileQueue {
     func enqueue(
         kind: String, entry: Entry?, path: String, entries: [Entry], trashID: String? = nil,
         undoEntries: [Entry]? = nil
-    ) async throws -> String {
+    ) async throws -> Submission {
         guard let kind = Kind(rawValue: kind) else { throw SyncFailure("Unknown file operation.") }
         let from = entry?.path ?? ""
         let destination = kind.deleting ? from : path
@@ -244,7 +272,7 @@ actor FileQueue {
             }
         }
         let request = UUID().uuidString.lowercased()
-        try await Self.journal.change(file) { records, _ in
+        let queued = try await Self.journal.change(file) { records, _ in
             var document = ""
             var identity = ""
             var affected = [Entry]()
@@ -275,7 +303,7 @@ actor FileQueue {
                     records.last?.command.id == deletion.command.id
                 {
                     records.removeLast()
-                    return
+                    return false
                 }
                 document = trashID
                 affected = deletion?.removed ?? undoEntries ?? []
@@ -311,24 +339,60 @@ actor FileQueue {
                 Record(
                     command: command, removed: kind.deleting || kind == .restore ? affected : [],
                     dispatched: kind.deleting ? false : nil, folderIdentity: resolved))
+            return true
         }
-        return request
+        return Submission(id: request, queued: queued)
+    }
+
+    // Read the tree, pending actions and selected deletion from one journal
+    // revision. A restore or cancellation may land between independent reads.
+    func snapshot(_ entries: [Entry], selected: String?, saved: FileDeletion?) async throws
+        -> (entries: [Entry], items: [Item], deletion: FileDeletion?)
+    {
+        let records = try await Self.journal.read(file)
+        var result = entries
+        var deletion = saved
+        for record in records {
+            record.project(&result)
+            if let current = record.deletion(of: selected) { deletion = current }
+        }
+        let items = pendingItems(records)
+        // Projected restores can still fail. Keep the open copy read-only
+        // until the server acknowledges the restore or the delete is retracted.
+        let restoring = items.contains { $0.restoringID != nil && $0.restoringID == deletion?.id }
+        if deletion?.contains(selected) != true || (!restoring && result.contains(where: { $0.id == selected })) {
+            deletion = nil
+        }
+        return (result, items, deletion)
+    }
+
+    // The listing keeps the selected receipt when reconciliation retires
+    // the journal entry. Its UUID still identifies the exact trash item.
+    func confirmedDeletion(of selected: String) async throws -> FileDeletion? {
+        guard !observedReceipts.isEmpty else { return nil }
+        let records = try await Self.journal.read(file)
+        for record in records.reversed() where record.complete && observedReceipts.contains(record.command.id) {
+            if let deletion = record.deletion(of: selected) { return deletion }
+        }
+        return nil
     }
 
     func project(_ entries: [Entry]) async throws -> [Entry] {
-        var result = entries
-        for record in try await Self.journal.read(file) { record.project(&result) }
-        return result
+        try await snapshot(entries, selected: nil, saved: nil).entries
     }
 
     func items() async throws -> [Item] {
-        let records = try await Self.journal.read(file)
+        pendingItems(try await Self.journal.read(file))
+    }
+
+    private func pendingItems(_ records: [Record]) -> [Item] {
         let restoring = Set(records.filter { $0.command.kind == .restore }.map { $0.command.document })
         return records.filter { !$0.complete }.map { record in
             let c = record.command
             return Item(
                 id: c.id, title: record.title, error: record.error,
-                deletedPath: c.kind.deleting && !restoring.contains(c.id) ? c.from : nil)
+                deletedPath: c.kind.deleting && !restoring.contains(c.id) ? c.from : nil,
+                restoringID: c.kind == .restore ? c.document : nil)
         }
     }
 

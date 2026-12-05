@@ -7,6 +7,67 @@ final class FileQueueTests: XCTestCase {
         Entry(.empty(id: id, path: path, state: ""))
     }
 
+    func testUndoDuringAnotherDeleteStaysBoundToItsOwnItem() throws {
+        let a = file("a", "A.md")
+        let b = file("b", "B.md")
+        let first = FileDeletion(id: "first", entry: a, removed: [a])
+        let second = FileDeletion(id: "second", entry: b, removed: [b])
+        var feedback = FileFeedback()
+        let request = feedback.beginDelete()
+        feedback.deleted(first, request: request)
+        let visible = try XCTUnwrap(feedback.notice)
+        let next = feedback.beginDelete()
+        XCTAssertTrue(feedback.beginRestore(try XCTUnwrap(visible.undo)))
+        XCTAssertFalse(feedback.beginRestore(first))
+        feedback.deleted(second, request: next)
+        XCTAssertFalse(feedback.isRestoring(second))
+        feedback.restored(first, queued: false)
+        feedback.endRestore(first)
+        feedback.dismiss(visible.id)
+        XCTAssertEqual(feedback.notice?.undo?.id, second.id)
+        feedback.dismiss(try XCTUnwrap(feedback.notice?.id))
+        XCTAssertEqual(feedback.shortcut?.id, second.id)
+    }
+
+    func testLateDeleteAndRestoreCannotHideAnError() throws {
+        let entry = file("doc", "Note.md")
+        let deletion = FileDeletion(id: "delete", entry: entry, removed: [entry])
+        var feedback = FileFeedback()
+        let request = feedback.beginDelete()
+        let failure = FileNotice(name: "Other.md", result: "Could not delete.", failed: true)
+        feedback.failed(failure)
+        feedback.deleted(deletion, request: request)
+        XCTAssertEqual(feedback.notice?.id, failure.id)
+        feedback.dismiss(failure.id)
+        XCTAssertEqual(feedback.notice?.undo?.id, deletion.id)
+        XCTAssertTrue(feedback.beginRestore(deletion))
+        feedback.failed(failure)
+        feedback.restored(deletion, queued: true)
+        XCTAssertEqual(feedback.notice?.id, failure.id)
+        feedback.dismiss(failure.id)
+        XCTAssertNil(feedback.shortcut)
+    }
+
+    func testFileChangesExpireOnlyTheFallbackAndLateResponsesCannotReviveIt() throws {
+        let entry = file("doc", "Note.md")
+        let deletion = FileDeletion(id: "delete", entry: entry, removed: [entry])
+        var feedback = FileFeedback()
+        let older = feedback.beginDelete()
+        let latest = feedback.beginDelete()
+        feedback.deleted(deletion, request: latest)
+        let id = try XCTUnwrap(feedback.notice?.id)
+        feedback.forgetShortcut()
+        XCTAssertEqual(feedback.shortcut?.id, deletion.id)
+        feedback.dismiss(id)
+        feedback.deleted(deletion, request: older)
+        XCTAssertNil(feedback.shortcut)
+        let pending = feedback.beginDelete()
+        feedback.clear()
+        feedback.deleted(deletion, request: pending)
+        XCTAssertNil(feedback.notice)
+        XCTAssertNil(feedback.shortcut)
+    }
+
     func testInvalidMoveDoesNotBlockLaterChangesAndProjectedFoldersAreValid() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -32,7 +93,7 @@ final class FileQueueTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let original = file("doc", "Note.md")
         let id = try await FileQueue(directory: root).enqueue(
-            kind: "delete-file", entry: original, path: original.path, entries: [original])
+            kind: "delete-file", entry: original, path: original.path, entries: [original]).id
         let reopened = FileQueue(directory: root)
         try await reopened.enqueue(kind: "restore", entry: nil, path: original.path, entries: [], trashID: id)
         let pending = try await reopened.hasPending()
