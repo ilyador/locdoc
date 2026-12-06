@@ -42,6 +42,18 @@ private final class WritingHistory: UndoManager {
 private final class WritingView: UITextView {
     private var viewport = CGSize.zero
 
+    override var contentSize: CGSize {
+        didSet {
+            // A jump near the end can be clamped to the old page height.
+            // TextKit can revise that height without sending a scroll event.
+            guard oldValue.height != contentSize.height,
+                let coordinator = delegate as? EditorSurface.Coordinator,
+                coordinator.reading.isRestoring
+            else { return }
+            coordinator.schedule()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // SwiftUI may create and populate a zero-sized editor before the
@@ -605,14 +617,16 @@ struct EditorSurface: UIViewRepresentable {
             let rect = view.bounds.offsetBy(dx: -view.textContainerInset.left, dy: -view.textContainerInset.top)
             let glyphs = manager.glyphRange(forBoundingRect: rect, in: view.textContainer)
             let visible = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            if note != nil { reading.interacted() }
+            let page = reading.beginChapter(in: view) ?? visible
             let active = view.isFirstResponder ? view.selectedRange.location : nil
             let line = active.map {
                 view.textStorage.mutableString.lineRange(for: NSRange(location: $0, length: 0)).location
             }
-            if activeLine != line || painted.map({ NSIntersectionRange($0, visible) != visible }) != false {
+            if activeLine != line || painted.map({ NSIntersectionRange($0, page) != page }) != false {
                 activeLine = line
-                let start = max(0, visible.location - 1024)
-                let end = min(view.textStorage.length, NSMaxRange(visible) + 1024)
+                let start = max(0, page.location - 1024)
+                let end = min(view.textStorage.length, NSMaxRange(page) + 1024)
                 let range = view.textStorage.mutableString.lineRange(for: NSRange(location: start, length: end - start))
                 painted = range
                 dirtyLine = range
@@ -647,7 +661,6 @@ struct EditorSurface: UIViewRepresentable {
                 view.typingAttributes = typing
             }
             suggest(in: view)
-            if note != nil { reading.interacted() }
             reading.align(view)
             placeConversation(in: view)
             media.show(in: view, visible: visible)

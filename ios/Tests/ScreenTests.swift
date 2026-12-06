@@ -261,12 +261,18 @@ final class ScreenTests: XCTestCase {
         let chapters = try await Chapter.read(source, format: "md")
         let distant = try XCTUnwrap(chapters.last)
         reading.chapterJump = try XCTUnwrap(ChapterJump(document: doc.id, chapter: distant, in: chapters))
-        for _ in 0..<100 where reading.chapterJump != nil || view.contentOffset.y == 0 {
+        // TextKit revises distant line heights as the new viewport is styled.
+        // Require the heading to stay aligned across successive layout passes.
+        var aligned = 0
+        for _ in 0..<100 {
             try await Task.sleep(for: .milliseconds(20))
+            guard reading.chapterJump == nil, view.contentOffset.y > 0 else { continue }
+            let glyph = view.layoutManager.glyphIndexForCharacter(at: distant.offset)
+            let line = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            aligned = abs(line.minY - view.contentOffset.y) <= 2 ? aligned + 1 : 0
+            if aligned == 3 { break }
         }
-        let glyph = view.layoutManager.glyphIndexForCharacter(at: distant.offset)
-        let line = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        XCTAssertEqual(line.minY, view.contentOffset.y, accuracy: 2)
+        XCTAssertEqual(aligned, 3, "The distant heading must settle at the top of the editor")
         XCTAssertFalse(view.isFirstResponder)
         XCTAssertEqual(view.text, source)
 

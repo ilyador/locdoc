@@ -29,6 +29,8 @@ final class EditorReading {
         }
     }
 
+    var isRestoring: Bool { restoring != nil }
+
     func interacted() { restoring = nil }
 
     func scroll() {
@@ -59,18 +61,25 @@ final class EditorReading {
         if let data = try? JSONEncoder().encode(position) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    func align(_ view: UITextView) {
-        if let target = controls.chapter, view.textStorage.length > 0 {
-            controls.chapter = nil
-            // Follow the heading while TextKit lays out the distant page and
-            // replaces provisional line heights. A drag releases this anchor.
-            let position = Position(anchor: target.anchor, offset: target.offset, distance: -view.textContainerInset.top)
-            restoring = position
-            if let data = try? JSONEncoder().encode(position) { UserDefaults.standard.set(data, forKey: key) }
-        }
-        guard let saved = restoring, view.textStorage.length > 0 else { return }
+    // Style the destination before measuring it. A distant page still has
+    // provisional line heights until its headings and paragraphs are painted.
+    func beginChapter(in view: UITextView) -> NSRange? {
+        guard let target = controls.chapter, view.textStorage.length > 0 else { return nil }
+        controls.chapter = nil
+        let position = Position(anchor: target.anchor, offset: target.offset, distance: -view.textContainerInset.top)
+        restoring = position
+        if let data = try? JSONEncoder().encode(position) { UserDefaults.standard.set(data, forKey: key) }
+        return NSRange(location: visibleOffset(position, in: view), length: 1)
+    }
+
+    private func visibleOffset(_ saved: Position, in view: UITextView) -> Int {
         let offset = session.resolve(saved.anchor) ?? saved.offset
-        let visible = min(view.textStorage.length - 1, max(0, controls.projection.visible(offset)))
+        return min(view.textStorage.length - 1, max(0, controls.projection.visible(offset)))
+    }
+
+    func align(_ view: UITextView) {
+        guard let saved = restoring, view.textStorage.length > 0 else { return }
+        let visible = visibleOffset(saved, in: view)
         let manager = view.layoutManager
         manager.ensureLayout(forCharacterRange: NSRange(location: visible, length: 1))
         let glyph = manager.glyphIndexForCharacter(at: visible)
