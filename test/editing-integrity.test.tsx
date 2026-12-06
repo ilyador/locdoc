@@ -326,10 +326,55 @@ test("a first click leaves Chromium free to focus and spellcheck the whole edito
   }
 });
 
+async function pressBackspace(view: EditorView) {
+  await act(async () => {
+    view.contentDOM.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "Backspace",
+        code: "Backspace",
+        keyCode: 8,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+}
+
+// A live range, like a spelling marker, collapses when the entire text node
+// is overwritten. Backspace should leave words on both sides anchored.
+for (const padding of [0, 540]) {
+  test(`Backspace preserves spelling anchors around a deletion (${padding} extra characters)`, async () => {
+    const source = "mispelled " + "a".repeat(padding) + "xy wurds";
+    const fixture = mount(source, "Script.fountain");
+    const { view } = fixture;
+    try {
+      const caret = source.indexOf("y") + 1;
+      act(() => {
+        view.dispatch({ selection: { anchor: caret } });
+        view.focus();
+      });
+      const anchors = ["mispelled", "wurds"].map((word) => {
+        const { node, offset } = view.domAtPos(source.indexOf(word), 1);
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + word.length);
+        return range;
+      });
+      await pressBackspace(view);
+      assert.equal(fixture.text.toString(), source.replace("xy", "x"));
+      assert.equal(view.state.selection.main.head, caret - 1);
+      assert.deepEqual(anchors.map(String), ["mispelled", "wurds"]);
+    } finally {
+      fixture.close();
+    }
+  });
+}
+
 // Native spelling marks belong to browser text nodes. Even reusing the node
 // loses its marks if reconciliation writes its whole value after native input.
 for (const [length, caret, side] of [
   [511, 511, -1],
+  [512, 30, 1],
   [700, 0, 1],
   [700, 30, 1],
   [700, 512, -1],
@@ -382,6 +427,15 @@ for (const [length, caret, side] of [
         1,
         "Only the browser writes the typed character",
       );
+      // Deleting the typed character must also preserve marks in the tail
+      // of a node that grew past CodeMirror's normal chunk size.
+      const tail = document.createRange();
+      const last = node.data.lastIndexOf("mispelled");
+      tail.setStart(node, last);
+      tail.setEnd(node, last + "mispelled".length);
+      await pressBackspace(view);
+      assert.equal(fixture.text.toString(), source);
+      assert.equal(tail.toString(), "mispelled");
     } finally {
       observer.disconnect();
       fixture.close();
