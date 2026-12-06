@@ -741,6 +741,7 @@ struct Browser: View {
             }
             Profile(name: space.name, owner: space.owner) { panel = .settings }
         }
+        .overlay(alignment: .top) { LD.line.frame(height: 1) }
     }
 }
 

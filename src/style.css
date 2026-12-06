@@ -4437,7 +4437,8 @@ button:hover {
 }
 /* Keep both statuses on one line when they fit, including in a resized sidebar. */
 .offline-notice {
-  margin-inline: 14px;
+  border-top: 1px solid var(--line);
+  padding-inline: 14px;
 }
 .offline-note {
   display: flex;
