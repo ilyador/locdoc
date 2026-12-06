@@ -1,5 +1,10 @@
 import type { ChangeSet, Text } from "@codemirror/state";
-import { sourceComments } from "./comment-syntax";
+import { commentParser, sourceComments } from "./comment-syntax";
+
+// Both chapter labels and preview lines use Fountain's emphasis delimiters.
+export const fountainInlineParser = commentParser.configure({
+  remove: ["InlineCode", "HTMLTag", "Autolink", "Link", "Image"],
+});
 
 export type FountainKind =
   | "blank"

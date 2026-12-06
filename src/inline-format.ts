@@ -5,7 +5,7 @@ import {
 } from "@codemirror/state";
 import { commentParser } from "./comment-syntax";
 import { sourceCommentRanges, visibleTextRanges } from "./editor-comments";
-import { fountainInlineParser } from "./fountain-preview";
+import { fountainInlineParser } from "./fountain";
 
 type TextRange = { from: number; to: number };
 function mergeRanges(ranges: TextRange[]) {

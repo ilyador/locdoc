@@ -120,6 +120,7 @@ struct EditorSurface: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         _ = session.mediaDisplayRevision
+        _ = controls.chapter
         (view as? WritingView)?.pastedDestination =
             style.format == "md"
             ? { [path, entries] text in

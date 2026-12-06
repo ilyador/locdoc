@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -15,12 +16,17 @@ import { isIPad } from "./touch-viewport";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { addressedDocument, type Entry } from "./model";
 import type { Workspace } from "./workspace";
+import {
+  ChapterContext,
+  type ChapterSource,
+  type ChapterTarget,
+} from "./use-chapters";
 
 // What the open document's workspace does for the sidebar. The sidebar stays
 // mounted while documents open, and reaches whichever document is open
 // through this; each document's workspace sets it while it is mounted.
 export type DocumentPort = {
-  choose: (entry: Entry) => void;
+  choose: (entry: Entry, target?: ChapterTarget) => void;
   // Opens another document once this one has stored its drafts; false when
   // it stays open.
   open: (id: string) => Promise<boolean>;
@@ -36,6 +42,7 @@ export type DocumentPort = {
 };
 // What the frame gives the open document's workspace.
 export type Frame = {
+  setChapterSource: (source: ChapterSource | null) => void;
   port: RefObject<DocumentPort | null>;
   // Where the open document's workspace shows a shared document's note.
   note: HTMLElement | null;
@@ -61,6 +68,7 @@ export function WorkspaceFrame({
   const { sidebar, setSidebar, sidebarWidth, files } = workspace;
   const port = useRef<DocumentPort | null>(null);
   const [note, setNote] = useState<HTMLElement | null>(null);
+  const [source, setChapterSource] = useState<ChapterSource | null>(null);
   const panel = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   // Keyboard focus moves into the sidebar as it opens and back out to the
@@ -73,7 +81,8 @@ export function WorkspaceFrame({
     editorTakesFocus: () => !!port.current?.focusesEditor(),
   });
   const choose = useCallback(
-    (entry: Entry) => port.current?.choose(entry),
+    (entry: Entry, target?: ChapterTarget) =>
+      port.current?.choose(entry, target),
     [port],
   );
   const prepare = useCallback(
@@ -118,6 +127,10 @@ export function WorkspaceFrame({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [setSidebar]);
+  const chapters = useMemo(
+    () => ({ current: workspace.id, source, choose, visible: sidebar }),
+    [workspace.id, source, choose, sidebar],
+  );
   const style = {
     "--sidebar-custom-width":
       sidebarWidth === null ? undefined : `${sidebarWidth}px`,
@@ -138,18 +151,20 @@ export function WorkspaceFrame({
           tabIndex={-1}
           onClick={() => setSidebar(false)}
         />
-        <WorkspaceSidebar
-          workspace={workspace}
-          panel={panel}
-          note={setNote}
-          searchInput={searchInput}
-          choose={choose}
-          prepare={prepare}
-          onCreate={(kind) => files.startCreate(kind)}
-          onShareFolder={shareFolder}
-          onSettings={settings}
-        />
-        {children({ port, note, covered })}
+        <ChapterContext.Provider value={chapters}>
+          <WorkspaceSidebar
+            workspace={workspace}
+            panel={panel}
+            note={setNote}
+            searchInput={searchInput}
+            choose={choose}
+            prepare={prepare}
+            onCreate={(kind) => files.startCreate(kind)}
+            onShareFolder={shareFolder}
+            onSettings={settings}
+          />
+        </ChapterContext.Provider>
+        {children({ port, note, covered, setChapterSource })}
       </div>
     </IconContext.Provider>
   );

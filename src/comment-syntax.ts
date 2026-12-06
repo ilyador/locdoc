@@ -1,6 +1,12 @@
-import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { Tree } from "@lezer/common";
-import type { MarkdownConfig, MarkdownParser } from "@lezer/markdown";
+import {
+  Emoji,
+  GFM,
+  type MarkdownConfig,
+  parser,
+  Subscript,
+  Superscript,
+} from "@lezer/markdown";
 
 // One physical line per message. Escapes keep multiline text and delimiters
 // round-trippable without introducing another syntax or hidden file metadata.
@@ -43,9 +49,16 @@ export const commentMarkdown: MarkdownConfig = {
     },
   ],
 };
-export const commentParser = (
-  markdownLanguage.parser as MarkdownParser
-).configure(commentMarkdown);
+// The same syntax as CodeMirror's markdownLanguage, without loading editor
+// views in the chapter worker. Source validation retains Setext headings.
+export const commentParser = parser.configure([
+  GFM,
+  Subscript,
+  Superscript,
+  Emoji,
+  commentMarkdown,
+]);
+export const writingBlocks = { remove: ["SetextHeading"] };
 export type SourceThread = {
   from: number;
   to: number;

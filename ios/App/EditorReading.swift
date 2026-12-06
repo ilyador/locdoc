@@ -4,6 +4,11 @@ import UIKit
 // An obsolete anchor falls back to the original source offset.
 @MainActor
 final class EditorReading {
+    struct Target {
+        let anchor: Data
+        let offset: Int
+    }
+
     private struct Position: Codable {
         let anchor: Data
         let offset: Int
@@ -55,6 +60,14 @@ final class EditorReading {
     }
 
     func align(_ view: UITextView) {
+        if let target = controls.chapter, view.textStorage.length > 0 {
+            controls.chapter = nil
+            // Follow the heading while TextKit lays out the distant page and
+            // replaces provisional line heights. A drag releases this anchor.
+            let position = Position(anchor: target.anchor, offset: target.offset, distance: -view.textContainerInset.top)
+            restoring = position
+            if let data = try? JSONEncoder().encode(position) { UserDefaults.standard.set(data, forKey: key) }
+        }
         guard let saved = restoring, view.textStorage.length > 0 else { return }
         let offset = session.resolve(saved.anchor) ?? saved.offset
         let visible = min(view.textStorage.length - 1, max(0, controls.projection.visible(offset)))

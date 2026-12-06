@@ -157,6 +157,7 @@ struct Browser: View {
     @State private var byDate: Bool
     @State private var expanded: Set<String>
     @State private var collapsedMatches = Set<String>()
+    @State private var expandedFiles = Set<String>()
     @State private var visible = [FileRow]()
     @State private var cursor: Entry?
     @State private var draft: FileDraft?
@@ -319,6 +320,7 @@ struct Browser: View {
             }
         }
         .onChange(of: shelf.entries, initial: true) { _, entries in
+            if !expandedFiles.isEmpty { expandedFiles.formIntersection(entries.compactMap(\.id)) }
             if selected == nil, let first = entries.compactMap(\.id).first { shelf.selection = [first] }
         }
         .onChange(of: shelf.selection) { _, _ in shelf.refresh() }
@@ -468,6 +470,20 @@ struct Browser: View {
                             field(draft, depth: row.depth)
                         } else {
                             item(row)
+                            if !byDate, let id = row.entry.id, expandedFiles.contains(id), let format = row.entry.chapterFormat {
+                                ChapterRows(
+                                    document: id, format: format,
+                                    shelf: shelf, active: active
+                                ) { jump in
+                                    cursor = row.entry
+                                    shelf.selection = [id]
+                                    shelf.chapterJump = jump
+                                    close()
+                                }
+                                .id(id + "." + format)
+                                .padding(.leading, SidebarSpacing.indent(row.depth) + 32)
+                                .padding(.trailing, 8)
+                            }
                         }
                         if let draft, draft.creating && draft.anchor(row.entry) {
                             field(draft, depth: row.depth + 1)
@@ -512,7 +528,21 @@ struct Browser: View {
         let entry = row.entry
         let open = needle.isEmpty ? expanded.contains(entry.path) : !collapsedMatches.contains(entry.path)
         let active = !entry.folder && entry.id == selected
+        let chapters = !byDate && entry.chapterFormat != nil
+        let inset: CGFloat = byDate || entry.folder ? 8 : 8 + SidebarSpacing.disclosure
         return HStack(spacing: 0) {
+            if chapters, let id = entry.id {
+                let shown = expandedFiles.contains(id)
+                Button {
+                    if shown { expandedFiles.remove(id) } else { expandedFiles.insert(id) }
+                } label: {
+                    Glyph(shown ? "CaretDown" : "CaretRight", 12)
+                        .padding(.leading, 12).padding(.trailing, 4)
+                        .frame(height: 35).contentShape(Rectangle())
+                }
+                .padding(.leading, -4)
+                .accessibilityLabel("\(shown ? "Hide" : "Show") headings for \(entry.label)")
+            }
             Button {
                 cursor = entry
                 if entry.folder {
@@ -549,9 +579,7 @@ struct Browser: View {
                 .anchorPreference(key: MenuAnchor.self, value: .bounds) { menu?.path == entry.path ? $0 : nil }
             }
         }
-        .padding(
-            .leading, 8 + SidebarSpacing.indent(row.depth) + (byDate || entry.folder ? 0 : SidebarSpacing.disclosure)
-        )
+        .padding(.leading, SidebarSpacing.indent(row.depth) + (chapters ? 0 : inset))
         .padding(.trailing, 2).frame(height: byDate ? 49 : 35)
         .foregroundStyle(active ? LD.accent : LD.muted)
         .background(active ? LD.soft : Color.clear, in: RoundedRectangle(cornerRadius: 5))

@@ -2,7 +2,12 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import * as Y from "yjs";
-import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
+import {
+  ChangeSet,
+  EditorSelection,
+  EditorState,
+  StateEffect,
+} from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   keyboardCaretScroll,
@@ -214,7 +219,7 @@ function open(
   let settled = pane.scrollTop;
   let queue: any[] = [];
   const handlers: ((...args: any[]) => boolean)[] = [];
-  const targets: any[] = [];
+  let pending: StateEffect<any> | undefined;
   const view = {
     dom: editor,
     contentDOM: editor,
@@ -268,7 +273,7 @@ function open(
             top += heights[index] ?? LINE;
           span = around(top);
         }
-        targets.push(target);
+        pending = effect;
       }
     },
     requestMeasure(request: any) {
@@ -278,16 +283,22 @@ function open(
       queue.push(request);
     },
   };
-  const stop = rememberEditorScroll(view as any, key, text)!;
+  const { destroy: stop, jump } = rememberEditorScroll(view as any, key, text)!;
   stops.push(stop);
   let maxMeasures = 0;
   return {
     pane,
+    jump,
     stop,
     text,
     heights,
     drawn,
     wrapped,
+    prepend(insert: string) {
+      const changes = ChangeSet.of({ from: 0, insert }, text.length);
+      text.insert(0, insert);
+      pending = pending?.map(changes);
+    },
     get maxMeasures() {
       return maxMeasures;
     },
@@ -307,13 +318,15 @@ function open(
       animationFrames.clear();
       callbacks.forEach((callback) => callback(0));
       let measured = 0;
-      for (let pass = 0; (queue.length || targets.length) && pass < 6; pass++) {
+      for (let pass = 0; (queue.length || pending) && pass < 6; pass++) {
         const requests = queue;
         queue = [];
         measured += requests.length;
         const values = requests.map((request) => request.read());
         requests.forEach((request, index) => request.write?.(values[index]));
-        for (const target of targets.splice(0)) {
+        if (pending) {
+          const target = pending.value;
+          pending = undefined;
           if (handlers.some((handler) => handler(view, target.range, target)))
             continue;
           // CodeMirror's own scrolling also moves every scrollable ancestor.
@@ -338,8 +351,7 @@ function open(
     settle() {
       for (
         let frames = 0;
-        (queue.length || animationFrames.size || targets.length) &&
-        frames < 500;
+        (queue.length || animationFrames.size || pending) && frames < 500;
         frames++
       )
         this.frame();
@@ -422,6 +434,54 @@ test("restoration adjusts only the document pane and then waits for layout chang
   );
   page.stop();
   assert.equal(resizes.size, 0);
+});
+
+test("a chapter jump supersedes a saved position and earlier jumps without scrolling ancestors", () => {
+  const note = lines(2000);
+  localStorage.setItem("position", JSON.stringify({ pos: 120, offset: 7 }));
+  const page = open("position", note, 2000 * LINE + 500, 0, 0, {
+    drawn: true,
+    webkit: true,
+  });
+  page.jump(note.toString().indexOf("line 900\n"));
+  page.jump(note.toString().indexOf("line 1500\n"));
+  page.settle();
+  assert.equal(page.drawn(1500), 14);
+  assert.equal(page.scrollEffects, 0);
+  page.stop();
+  const reopened = open("position", note, 2000 * LINE + 500);
+  reopened.settle();
+  assert.equal(reopened.drawn(1500), 14);
+});
+
+test("leaving before a chapter is drawn keeps the requested passage", () => {
+  const note = lines(2000);
+  const page = open("position", note, 2000 * LINE + 500, 0, 0, {
+    drawn: true,
+    webkit: true,
+  });
+  page.jump(note.toString().indexOf("line 1500\n"));
+  page.stop();
+  const reopened = open("position", note, 2000 * LINE + 500);
+  reopened.settle();
+  assert.equal(reopened.drawn(1500), 14);
+});
+
+test("an edit before measurement keeps a pending chapter jump inside the pane", () => {
+  const note = lines(2000);
+  const page = open("position", note, 2000 * LINE + 500, 0, 0, {
+    drawn: true,
+    webkit: true,
+  });
+  page.jump(note.toString().indexOf("line 1500\n"));
+  page.prepend("A collaborator added this line\n");
+  page.settle();
+  assert.equal(page.drawn(1501), 14);
+  assert.equal(
+    page.scrollEffects,
+    0,
+    "a mapped target must not scroll ancestors",
+  );
 });
 
 test("a far reading position is drawn before the pane moves, so WebKit cannot move it back", () => {

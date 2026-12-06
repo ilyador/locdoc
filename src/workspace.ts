@@ -7,6 +7,7 @@ import { api, revalidate, send, type Changes, type Kept } from "./api";
 import { normalizePresence } from "./presence";
 import { useOfflineWorkspace } from "./offline-workspace";
 import { useFileActions } from "./file-actions";
+import type { ChapterTarget } from "./use-chapters";
 import {
   sharedToken,
   directDocumentId,
@@ -319,6 +320,10 @@ export function useWorkspace() {
   const folderView = useRef(false);
   current.current = id;
   const navigation = useRef(0);
+  const [chapter, setChapter] = useState<{
+    id: string;
+    target: ChapterTarget;
+  } | null>(null);
   // Navigations waiting for the open document to store its drafts.
   const preparing = useRef(0);
   // A document someone chose gets its own history entry, so Back returns to
@@ -330,6 +335,7 @@ export function useWorkspace() {
       from: string | null,
       next: string | null,
       prepare: () => Promise<void>,
+      target?: ChapterTarget,
     ) => {
       if (current.current !== from) return false;
       const request = ++navigation.current;
@@ -343,7 +349,10 @@ export function useWorkspace() {
         return false;
       current.current = next;
       pushAddress.current = next !== from;
-      setInitialDocument(null);
+      setChapter(next && target ? { id: next, target } : null);
+      // Clearing a shared link's bootstrap restarts the editor session.
+      // Keep it while jumping within that document.
+      if (next !== from) setInitialDocument(null);
       setId(next);
       return true;
     },
@@ -523,6 +532,7 @@ export function useWorkspace() {
     id,
     navigate,
     keepAddress,
+    chapter,
     initialDocument,
     error,
     name,

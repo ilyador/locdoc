@@ -10,7 +10,7 @@ import {
   type CompletionContext,
 } from "@codemirror/autocomplete";
 import { plainCommentRecords } from "./editor-comments";
-import { inkSource, withoutInkComments } from "./ink-source";
+import { inkDeclarations, inkSource, withoutInkComments } from "./ink-source";
 
 const knot = Tag.define(),
   stitch = Tag.define(),
@@ -119,13 +119,11 @@ export function completeInk(context: CompletionContext) {
     return null;
   const names = new Set(["END", "DONE"]);
   let parent = "";
-  for (const match of source.matchAll(
-    /^\s*(=+)\s*(?:function\s+)?([\p{L}_][\p{L}\p{N}_]*)/gmu,
-  )) {
-    if (match[1].length > 1) {
-      parent = match[2];
+  for (const { name, knot } of inkDeclarations(source)) {
+    if (knot) {
+      parent = name;
       names.add(parent);
-    } else if (parent) names.add(`${parent}.${match[2]}`);
+    } else if (parent) names.add(`${parent}.${name}`);
   }
   return {
     from: context.pos - target[1].length,

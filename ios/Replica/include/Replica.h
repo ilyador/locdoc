@@ -34,5 +34,7 @@ int64_t ld_resolve(const LDReplica *, const uint8_t *, size_t);
 LDBytes ld_records(const uint8_t *, size_t, bool plain);
 // JSON array of [start, end, kind, value] in displayed Markdown.
 LDBytes ld_preview(const uint8_t *, size_t);
+// Markdown headings in displayed text, with UTF-16 line offsets.
+LDBytes ld_headings(const uint8_t *, size_t);
 // UTF-8 reading text, with document markup and comments removed before segmentation.
 LDBytes ld_reading(const uint8_t *, size_t, const char *extension);

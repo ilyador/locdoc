@@ -23,4 +23,5 @@ export type EditorHandle = {
   revealComment: (id?: string) => void;
   focus: () => void;
   measure: () => void;
+  jump: (pos: number) => void;
 };

@@ -119,6 +119,7 @@
 		F6611248333B6D72DD1F628A /* SyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77F090A0D8FF2F19983B459E /* SyncStore.swift */; };
 		F67999485DE9B33167EA31FB /* EditorInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D499A97691993350C68276 /* EditorInk.swift */; };
 		F79BA871349792D10BCFAE63 /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E941D56236ED2B255A430FF /* Browser.swift */; };
+		6F1CC0000123456789ABCDEF /* Chapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9510000123456789ABCDEF /* Chapters.swift */; };
 		FF9676C362AA7A7CB687EF50 /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9231DB3ED5E02FE0FDBD5623 /* Editor.swift */; };
 /* End PBXBuildFile section */
 
@@ -203,6 +204,7 @@
 		6C6E6863DCF7998A0591A6E8 /* JetBrainsMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Bold.ttf"; sourceTree = "<group>"; };
 		6DB753586D53ADBDAEDEA900 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		6E941D56236ED2B255A430FF /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
+		6E9510000123456789ABCDEF /* Chapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chapters.swift; sourceTree = "<group>"; };
 		6EB8C96231775D483768040D /* bebas-neue-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "bebas-neue-LICENSE.txt"; sourceTree = "<group>"; };
 		71CE6E49B4B04C63D60949B8 /* font-catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "font-catalog.json"; sourceTree = "<group>"; };
 		731A7FD74CCB3996B6157AAC /* FileQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileQueueTests.swift; sourceTree = "<group>"; };
@@ -390,6 +392,7 @@
 			children = (
 				6DB753586D53ADBDAEDEA900 /* API.swift */,
 				6E941D56236ED2B255A430FF /* Browser.swift */,
+				6E9510000123456789ABCDEF /* Chapters.swift */,
 				9FBD3D4BB3CB97028440C998 /* Design.swift */,
 				8ED1F1BD6212E3FC38F1DCAA /* DocumentFooter.swift */,
 				8C41129739AC631733BD6013 /* DocumentOptions.swift */,
@@ -666,6 +669,7 @@
 				08C01FF0A989D9C200C184CD /* API.swift in Sources */,
 				6B305AD33083F5C38ED0A977 /* Brand.swift in Sources */,
 				F79BA871349792D10BCFAE63 /* Browser.swift in Sources */,
+				6F1CC0000123456789ABCDEF /* Chapters.swift in Sources */,
 				6F2CF94249FEA3080E8FB7D9 /* Design.swift in Sources */,
 				CC9137C81103D0F5460F6E80 /* DocumentFooter.swift in Sources */,
 				275A54DF9F8DD416316C27E2 /* DocumentOptions.swift in Sources */,

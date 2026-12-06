@@ -9,7 +9,7 @@ import {
   toUint8Array,
 } from "lib0/encoding";
 import { api, ApiError, decodeState, ownerSession } from "./api";
-import { DraftJournal, textHash, type DraftRecovery } from "./drafts";
+import { DraftJournal, documentDraftKey, type DraftRecovery } from "./drafts";
 import { documentSession, type DocumentSession } from "./document-session";
 import { normalizePresence, pagePresence } from "./presence";
 import {
@@ -229,7 +229,7 @@ export function useDocument(
         };
         const drafts = new DraftJournal(
           ydoc,
-          `${d.owner ? "owner" : await textHash(sharedToken || "guest")}/${d.id}`,
+          await documentDraftKey(d.owner, sharedToken, d.id),
           updateStatus,
           () => {
             if (active) setStorageWarning(drafts.storageWarning);

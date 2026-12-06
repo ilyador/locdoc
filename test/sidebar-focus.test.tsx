@@ -362,3 +362,111 @@ test("on a desktop the sidebar takes focus as it opens but never covers the docu
   fireEvent.click(close());
   assert.ok(document.activeElement === trigger());
 });
+
+test("Folders lets you browse headings without opening a file, then jump within or across documents", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  const api = await open("Doc 4.md", { narrow: true });
+  const path = "Doc 1.md";
+  api.texts.set(idOf(path), "# Intro\n\n### Detail\n\n# End");
+  openSidebar();
+  assert.equal(sidebar().querySelector(".chapter-toggle"), null);
+  fireEvent.click(screen.getByRole("tab", { name: "Folders" }));
+  const file = row(path);
+  const headings = () =>
+    Array.from(sidebar().querySelectorAll<HTMLElement>(".tree-chapter"));
+  const toggle = () =>
+    within(file).getByRole("button", { name: /headings for/ });
+  assert.equal(file.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    api.calls.some((call) => call.path === `/api/docs/${idOf(path)}`),
+    false,
+  );
+  fireEvent.click(toggle());
+  await waitFor(() =>
+    assert.deepEqual(
+      headings().map((h) => h.textContent),
+      ["Intro", "Detail", "End"],
+    ),
+  );
+  assert.equal(workspace.id, idOf("Doc 4.md"));
+  assert.equal(file.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    headings()[0].style.paddingLeft,
+    headings()[2].style.paddingLeft,
+  );
+  assert.ok(
+    parseInt(headings()[1].style.paddingLeft) >
+      parseInt(headings()[0].style.paddingLeft),
+  );
+  press("ArrowRight");
+  assert.ok(
+    document.activeElement === headings()[0],
+    "Right enters the outline",
+  );
+  assert.equal(
+    sidebar().querySelectorAll('[role="treeitem"][tabindex="0"]').length,
+    1,
+  );
+  press("ArrowDown");
+  assert.ok(
+    document.activeElement === headings()[1],
+    "Down reaches the next heading",
+  );
+  press("ArrowDown");
+  press("ArrowDown");
+  press("ArrowUp");
+  assert.ok(
+    document.activeElement === headings()[2],
+    "Up enters the previous file at its last heading",
+  );
+  press("Delete");
+  assert.equal(
+    api.calls.some((call) => call.method === "DELETE"),
+    false,
+  );
+  press("ArrowLeft");
+  assert.ok(document.activeElement === file, "Left returns to the file");
+  press("ArrowLeft");
+  assert.equal(headings().length, 0);
+  press("ArrowRight");
+  await waitFor(() => assert.equal(headings().length, 3));
+  press("ArrowDown");
+  press("Enter");
+  await opened(path);
+  assert.equal(workspace.chapter.target.title, "Intro");
+  assert.equal(workspace.sidebar, false);
+
+  const view = EditorView.findFromDOM(
+    screen.getByRole("textbox", { name: "Markdown document" }),
+  )!;
+  act(() => {
+    view.dispatch({
+      changes: { from: view.state.doc.length, insert: "\n\n## New section" },
+    });
+  });
+  openSidebar();
+  await waitFor(() =>
+    assert.equal(headings().at(-1)?.textContent, "New section"),
+  );
+  fireEvent.click(headings().at(-1)!);
+  await waitFor(() => assert.equal(workspace.sidebar, false));
+  assert.equal(workspace.id, idOf(path));
+  assert.equal(workspace.chapter.target.title, "New section");
+});
+
+test("empty outlines stay collapsible and reopening retries a failed read", async () => {
+  const api = await open("Doc 4.md", { narrow: false });
+  openSidebar();
+  fireEvent.click(screen.getByRole("tab", { name: "Folders" }));
+  const path = "Doc 2.md";
+  const file = row(path);
+  api.fail(`GET /api/docs/${idOf(path)}`, 503, "Unavailable");
+  fireEvent.click(within(file).getByRole("button", { name: /Show headings/ }));
+  await within(sidebar()).findByText("Headings unavailable");
+  assert.equal(workspace.id, idOf("Doc 4.md"));
+  fireEvent.click(within(file).getByRole("button", { name: /Hide headings/ }));
+  fireEvent.click(within(file).getByRole("button", { name: /Show headings/ }));
+  await within(sidebar()).findByText("No headings");
+  fireEvent.click(within(file).getByRole("button", { name: /Hide headings/ }));
+  assert.equal(within(sidebar()).queryByText("No headings"), null);
+});

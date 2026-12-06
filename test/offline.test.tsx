@@ -440,6 +440,41 @@ test("a disconnected server with working Wi-Fi opens cached text without waiting
   }
 });
 
+test(
+  "a downloaded outline is provisional until the slower current document arrives",
+  { timeout: 5000 },
+  async () => {
+    await owner();
+    const item = document("# Downloaded");
+    await cache.cacheRead(item.path, item.doc);
+    const previous = globalThis.fetch;
+    const online = navigator.onLine;
+    const network = Promise.withResolvers<Response>();
+    const preview = Promise.withResolvers<string>();
+    Object.defineProperty(navigator, "onLine", {
+      value: true,
+      configurable: true,
+    });
+    globalThis.fetch = () => network.promise;
+    try {
+      const result = api.readWithPreview<Document>(item.path, {}, async (doc) =>
+        preview.resolve(doc.content),
+      );
+      assert.equal(await preview.promise, "# Downloaded");
+      network.resolve(Response.json({ ...item.doc, content: "# Renamed" }));
+      assert.equal((await result).content, "# Renamed");
+      await cache.waitForOfflineCache();
+    } finally {
+      Object.defineProperty(navigator, "onLine", {
+        value: online,
+        configurable: true,
+      });
+      globalThis.fetch = previous;
+      item.ydoc.destroy();
+    }
+  },
+);
+
 test("offline resources round-trip binary media without IndexedDB Blob backing files", async () => {
   const scope = await owner();
   const key = db.scopedKey(

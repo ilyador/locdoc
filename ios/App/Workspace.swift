@@ -414,6 +414,7 @@ struct CreationChecks {
     var notice: String?
     var openDeletion: FileDeletion?
     private var checkedSelection: String?
+    var chapterJump: ChapterJump?
 
     var deletionConfirmed: Bool {
         openDeletion != nil && listing.openDeletion?.id == openDeletion?.id
@@ -426,6 +427,7 @@ struct CreationChecks {
     var selection: [String] {
         didSet {
             if oldValue.last != selection.last {
+                chapterJump = nil
                 checkedSelection = nil
                 openDeletion = nil
             }

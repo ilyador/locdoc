@@ -98,6 +98,8 @@ final class ScreenTests: XCTestCase {
         }
         let source =
             "# Field notes\n\nThe **first draft** is ready for review.\nRead it aloud before the next rehearsal.\n\n- [ ] Read the opening scene and mark every line that needs a longer pause.\n- [x] Update the outline\n\n1. Compare both versions of the final conversation before choosing an ending.\n\n## Dialogue\n\nKeep the last line *short*.\n"
+            + String(repeating: "\n", count: 50) + String(repeating: "More notes.\n", count: 300) + "## Distant chapter\n"
+            + String(repeating: "Closing notes.\n", count: 60)
         let replica = try Replica()
         _ = try replica.edit(TextEdit(range: NSRange(location: 0, length: 0), text: source))
         let doc = Document.empty(
@@ -255,6 +257,18 @@ final class ScreenTests: XCTestCase {
             XCTAssertEqual(view.textContainerInset.top, 20, accuracy: 0.5)
         }
         XCTAssertNotNil(UIFont(name: "JetBrainsMono-Regular", size: 15))
+
+        let chapters = try await Chapter.read(source, format: "md")
+        let distant = try XCTUnwrap(chapters.last)
+        reading.chapterJump = try XCTUnwrap(ChapterJump(document: doc.id, chapter: distant, in: chapters))
+        for _ in 0..<100 where reading.chapterJump != nil || view.contentOffset.y == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let glyph = view.layoutManager.glyphIndexForCharacter(at: distant.offset)
+        let line = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        XCTAssertEqual(line.minY, view.contentOffset.y, accuracy: 2)
+        XCTAssertFalse(view.isFirstResponder)
+        XCTAssertEqual(view.text, source)
 
         let deleted = try await reading.delete(Entry(doc)) { true }
         for _ in 0..<50 where view.isEditable { try await Task.sleep(for: .milliseconds(20)) }

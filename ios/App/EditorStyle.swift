@@ -45,9 +45,6 @@ struct EditorStyle: Equatable {
     private static let list = try! NSRegularExpression(
         pattern: #"^([ \t]*)(?:[-+*]|[0-9]{1,9}[.)])[ \t]+"#)
     private static let heading = try! NSRegularExpression(pattern: #"^(#{1,6})[ \t]+"#)
-    private static let scriptInline = try! NSRegularExpression(
-        pattern: #"(?<!\\)(\*{1,3}|_)(?=\S)(.+?\S|\S)\1"#)
-    private static let sceneNumber = try! NSRegularExpression(pattern: #"#([\w.-]+)#\s*$"#)
     private static let dual = try! NSRegularExpression(pattern: #"\^\s*$"#)
     func paint(
         _ storage: NSTextStorage, _ range: NSRange, active: Int?, marks: [EditorMark] = [], inkBlocks: [NSRange] = [],
@@ -173,7 +170,7 @@ struct EditorStyle: Equatable {
                 case .scene:
                     mark(.font, emphasis(.traitBold), local)
                     mark(.foregroundColor, Self.scriptHeading, local)
-                    if let number = Self.sceneNumber.firstMatch(in: line, range: local)?.range(at: 1) {
+                    if let number = EditorFountain.sceneNumber.firstMatch(in: line, range: local)?.range(at: 1) {
                         delimiters(NSRange(location: number.location - 1, length: 1))
                         delimiters(NSRange(location: NSMaxRange(number), length: 1))
                     }
@@ -214,7 +211,7 @@ struct EditorStyle: Equatable {
                     delimiters(NSRange(location: line[..<end].utf16.count, length: 1))
                 }
                 mark(.paragraphStyle, style, local)
-                for token in Self.scriptInline.matches(in: line, range: local) {
+                for token in EditorFountain.inline.matches(in: line, range: local) {
                     let symbol = (line as NSString).substring(with: token.range(at: 1))
                     let content = token.range(at: 2)
                     switch symbol {

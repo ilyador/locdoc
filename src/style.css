@@ -3764,6 +3764,55 @@ button:hover {
   height: 38px;
   gap: 6px;
 }
+/* Use the existing caret gutter. The entire gutter opens the outline,
+   while the file icon and name still open the document. */
+.chapter-toggle {
+  position: absolute;
+  inset-block: 0;
+  width: 30px;
+  padding: 0 0 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+.chapter-toggle:hover {
+  background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chapter-toggle:hover {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+  }
+}
+.tree-chapters {
+  position: relative;
+}
+.tree-chapters::before {
+  content: "";
+  position: absolute;
+  inset-block: 0 4px;
+  left: calc(var(--chapter-start) - 14px);
+  width: 1px;
+  background: var(--line);
+}
+.folder-tree .tree-chapter,
+.tree-chapter-status {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  color: var(--muted);
+  font-size: var(--ui-meta-size);
+}
+.tree-chapter-status {
+  padding-left: var(--chapter-start);
+}
+.folder-tree .tree-chapter:is(:hover, :focus-visible) {
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .folder-tree .tree-chapter {
+    height: 34px;
+  }
+}
 .md-task-toggle {
   display: inline-flex;
   align-items: center;
@@ -4135,6 +4184,10 @@ button:hover {
       var(--folders, 0) * var(--folder-row) + var(--files, 0) *
         var(--file-row) + var(--paths, 0) * var(--path-row)
     );
+  }
+  /* An open outline changes height as headings load or the document changes. */
+  .tree-chunk:has(.tree-chapters) {
+    content-visibility: visible;
   }
 }
 .tree-item.dragging {

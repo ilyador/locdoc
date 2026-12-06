@@ -102,6 +102,7 @@ struct DocumentScreen: View {
                     controls: controls, showLink: { panel = .link($0, $1) },
                     commentsOpen: $commentsOpen, optionsOpen: showing(.options), command: $command,
                     appearanceOpen: $appearanceOpen)
+                    .task(id: shelf.chapterJump?.id) { await jumpToChapter() }
             } else {
                 Spacer()
                 if shelf.openDeletion == nil {
@@ -191,6 +192,33 @@ struct DocumentScreen: View {
         .onChange(of: phase) { old, next in
             if old != .active && next == .active && session.error != nil { session.retry() }
         }
+    }
+
+    private func jumpToChapter() async {
+        guard let jump = shelf.chapterJump, jump.document == session.id else { return }
+        let format = (path as NSString).pathExtension.lowercased()
+        do {
+            let changed = SyncFailure("This heading changed. Choose it again in Folders.")
+            for attempt in 0..<2 {
+                let revision = session.revision
+                let chapters = try await Chapter.read(session.text, format: format)
+                guard !Task.isCancelled, shelf.chapterJump?.id == jump.id else { return }
+                guard revision == session.revision else {
+                    if attempt == 0 { continue }
+                    throw changed
+                }
+                guard let offset = jump.resolve(in: chapters) else { throw changed }
+                commentsOpen = false
+                appearanceOpen = false
+                controls.link = nil
+                controls.chapter = EditorReading.Target(anchor: try session.position(offset), offset: offset)
+                break
+            }
+        } catch {
+            guard !Task.isCancelled, shelf.chapterJump?.id == jump.id else { return }
+            problem = error.localizedDescription
+        }
+        if shelf.chapterJump?.id == jump.id { shelf.chapterJump = nil }
     }
 
     private func trashNotice(_ deletion: FileDeletion) -> some View {

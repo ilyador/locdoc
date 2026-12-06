@@ -142,6 +142,48 @@ pub unsafe extern "C" fn ld_records(ptr: *const u8, len: usize, plain: bool) -> 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ld_headings(ptr: *const u8, len: usize) -> Bytes {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    Bytes::result(|| {
+        let source = std::str::from_utf8(unsafe { crate::input(ptr, len) }).ok()?;
+        let mut headings = Vec::new();
+        let mut title = String::new();
+        let (mut start, mut offset) = (0, 0);
+        let mut level = None;
+        for (event, span) in markdown::parser(source).into_offset_iter() {
+            match event {
+                // The editor treats Setext underlines as ordinary source.
+                Event::Start(Tag::Heading { level: depth, .. })
+                    if source[span.start..].starts_with('#')
+                        && source[span.start..]
+                            .trim_start_matches('#')
+                            .starts_with([' ', '\t']) =>
+                {
+                    let line = source[..span.start].rfind('\n').map_or(0, |i| i + 1);
+                    offset += source[start..line].encode_utf16().count();
+                    start = line;
+                    level = Some(depth as u8);
+                    title.clear();
+                }
+                Event::End(TagEnd::Heading(_)) => {
+                    if let Some(depth) = level.take() {
+                        headings
+                            .push(serde_json::json!({"offset":offset,"level":depth,"title":title}));
+                    }
+                }
+                Event::Text(text) | Event::Code(text) | Event::InlineHtml(text)
+                    if level.is_some() =>
+                {
+                    title.push_str(&text);
+                }
+                _ => (),
+            }
+        }
+        serde_json::to_vec(&headings).ok()
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ld_preview(ptr: *const u8, len: usize) -> Bytes {
     Bytes::result(|| {
         let source = std::str::from_utf8(unsafe { crate::input(ptr, len) }).ok()?;

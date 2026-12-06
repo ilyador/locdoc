@@ -34,7 +34,8 @@ import {
   Trash,
 } from "@phosphor-icons/react";
 import { ContextMenu, type MenuEntry, type MenuPosition } from "./context-menu";
-import { documentExtension } from "./document-format";
+import { documentExtension, documentFormat } from "./document-format";
+import { useChapters } from "./use-chapters";
 import { documentTitle } from "./document-links";
 import type { FileActions } from "./file-actions";
 import { baseName, parentPath, within } from "./file-names";
@@ -46,7 +47,7 @@ import {
   sidebarTimestampChange,
 } from "./recent-documents";
 import { mac, shortcuts } from "./shortcuts";
-import { isolateName } from "./bidi";
+import { isolateName, isolatePath } from "./bidi";
 import { Abbreviated, PathText } from "./ui";
 import { keyedChunks, treeChunks } from "./tree-chunks";
 import type { SidebarView } from "./workspace";
@@ -79,6 +80,8 @@ type Menu = {
 type RowHandlers = {
   focus: (path: string) => void;
   click: (entry: Entry) => void;
+  focusRow: (path: string, scroll: boolean) => void;
+  toggleChapters: (entry: Entry) => void;
   contextMenu: (entry: Entry, event: MouseEvent) => void;
   more: (entry: Entry, event: MouseEvent<HTMLButtonElement>) => void;
   dragStart: (entry: Entry, event: DragEvent) => void;
@@ -89,6 +92,104 @@ type RowHandlers = {
   // A row's element as it mounts; the function returned forgets it.
   element: (path: string, element: HTMLLIElement) => () => void;
 };
+
+const hasOutline = (entry: Entry): entry is Entry & { id: string } =>
+  entry.kind === "file" &&
+  !!entry.id &&
+  (entry.format ?? documentFormat(entry.path)) !== "text";
+
+// Only an expanded file reads its document. Headings are destinations in
+// source order, with indentation showing the sections that contain them.
+function ChapterRows({
+  id,
+  entry,
+  depth,
+  focused,
+  setFocused,
+  handlers,
+}: {
+  id: string;
+  entry: Entry;
+  depth: number;
+  focused: number | null;
+  setFocused: (offset: number | null) => void;
+  handlers: RefObject<RowHandlers>;
+}) {
+  const { chapters, error, choose } = useChapters(entry);
+  // A live edit can remove the focused row without firing blur. Return
+  // the tab stop to the file, leaving focus alone if it already moved.
+  useLayoutEffect(() => {
+    if (
+      focused === null ||
+      chapters?.some((chapter) => chapter.from === focused)
+    )
+      return;
+    setFocused(null);
+    if (document.activeElement === document.body)
+      handlers.current.focusRow(entry.path, false);
+  }, [chapters, focused, setFocused, handlers, entry.path]);
+  const indent = indentOf(depth, false) + 22;
+  const parent = parentPath(entry.path);
+  const levels: number[] = [];
+  return (
+    <li
+      role="none"
+      className="tree-chapters"
+      style={{ "--chapter-start": `${indent}px` } as CSSProperties}
+      onDragOver={(event) => handlers.current.over(event, parent)}
+      onDrop={(event) => handlers.current.drop(event, parent)}
+    >
+      {chapters?.length ? (
+        <ul
+          id={id}
+          role="group"
+          aria-label={`Headings in ${isolatePath(entry.path)}`}
+        >
+          {chapters.map((chapter, index) => {
+            while (levels.length && levels.at(-1)! >= chapter.level)
+              levels.pop();
+            levels.push(chapter.level);
+            return (
+              <li
+                key={chapter.from}
+                role="treeitem"
+                className="tree-item tree-chapter"
+                data-path={entry.path}
+                aria-level={depth + 2}
+                aria-setsize={chapters.length}
+                aria-posinset={index + 1}
+                tabIndex={focused === chapter.from ? 0 : -1}
+                title={chapter.title}
+                style={{
+                  paddingLeft: indent + Math.min(4, levels.length - 1) * 10,
+                }}
+                onFocus={() => {
+                  handlers.current.focus(entry.path);
+                  setFocused(chapter.from);
+                }}
+                onBlur={() => setFocused(null)}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  choose(chapter);
+                }}
+              >
+                <span dir="auto">{chapter.title}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div id={id} role="status" className="tree-chapter-status">
+          {error
+            ? "Headings unavailable"
+            : chapters
+              ? "No headings"
+              : "Loading headings…"}
+        </div>
+      )}
+    </li>
+  );
+}
 
 // One row of the tree. A workspace lists a thousand of them and the tree
 // renders again for each change to the workspace, so a row renders again
@@ -125,7 +226,7 @@ const TreeEntry = memo(function TreeEntry({
   posinset: number;
   // Folders lists rows in their folders; By date lists them flat.
   nested: boolean;
-  open: boolean;
+  open?: boolean;
   active: boolean;
   editing: boolean;
   busy: boolean;
@@ -148,6 +249,9 @@ const TreeEntry = memo(function TreeEntry({
   field: ReactNode;
 }) {
   const folder = e.kind === "folder";
+  const [focusedChapter, setFocusedChapter] = useState<number | null>(null);
+  const chaptersId =
+    !folder && open && !editing ? `${labelId}-chapters` : undefined;
   const detailId = `${labelId}-detail`;
   const parent = parentPath(e.path);
   const indent = nested ? indentOf(depth, folder) : 12;
@@ -157,7 +261,7 @@ const TreeEntry = memo(function TreeEntry({
     (element: HTMLLIElement) => handlers.current.element(path, element),
     [handlers, path],
   );
-  return (
+  const item = (
     <li
       ref={ref}
       role="treeitem"
@@ -177,17 +281,23 @@ const TreeEntry = memo(function TreeEntry({
       aria-level={depth + 1}
       aria-setsize={setsize}
       aria-posinset={posinset}
-      aria-expanded={folder ? open : undefined}
+      aria-expanded={editing && !folder ? undefined : open}
+      aria-owns={chaptersId}
       aria-selected={active || undefined}
       aria-current={active ? "page" : undefined}
       aria-busy={busy || undefined}
       aria-labelledby={labelId}
       aria-describedby={!nested && (parent || time) ? detailId : undefined}
-      tabIndex={focusable ? 0 : -1}
+      tabIndex={
+        focusable && !(chaptersId && focusedChapter !== null) ? 0 : -1
+      }
       draggable={draggable && !editing && !busy}
       style={editing || !nested ? undefined : { paddingLeft: indent }}
       onFocus={(event) => {
-        if (event.target === event.currentTarget) handlers.current.focus(path);
+        if (event.target === event.currentTarget) {
+          setFocusedChapter(null);
+          handlers.current.focus(path);
+        }
       }}
       onClick={(event: MouseEvent) => {
         if (editing || event.defaultPrevented) return;
@@ -226,7 +336,27 @@ const TreeEntry = memo(function TreeEntry({
               {open ? <FolderOpen size={17} /> : <Folder size={17} />}
             </>
           ) : (
-            <FileText size={16} />
+            <>
+              {open !== undefined && (
+                <button
+                  type="button"
+                  className="chapter-toggle"
+                  style={{ left: indent - 30 }}
+                  tabIndex={-1}
+                  aria-label={`${open ? "Hide" : "Show"} headings for ${isolateName(name)}`}
+                  aria-expanded={open}
+                  aria-controls={chaptersId}
+                  title={open ? "Hide headings" : "Show headings"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handlers.current.toggleChapters(e);
+                  }}
+                >
+                  {open ? <CaretDown size={12} /> : <CaretRight size={12} />}
+                </button>
+              )}
+              <FileText size={16} />
+            </>
           )}
           <span className="doc-name">
             <span className="doc-label" id={labelId}>
@@ -306,6 +436,21 @@ const TreeEntry = memo(function TreeEntry({
       )}
     </li>
   );
+  return (
+    <>
+      {item}
+      {chaptersId && (
+        <ChapterRows
+          id={chaptersId}
+          entry={e}
+          depth={depth}
+          focused={focusable ? focusedChapter : null}
+          setFocused={setFocusedChapter}
+          handlers={handlers}
+        />
+      )}
+    </>
+  );
 });
 
 // The path of a row element of the tree.
@@ -361,6 +506,7 @@ export function FileTree({
   const [cursor, setCursorState] = useState<string | null>(
     () => files?.cursor() ?? null,
   );
+  const [outlines, setOutlines] = useState(() => new Set<string>());
   const setCursor = (path: string | null) => {
     setCursorState(path);
     files?.setCursor(path);
@@ -392,6 +538,17 @@ export function FileTree({
     const element = path ? elements.current.get(path) : undefined;
     setCursor(path);
     element?.focus({ preventScroll: !scroll });
+  };
+  const toggleChapters = (entry: Entry) => {
+    const id = entry.id;
+    if (!id) return;
+    focusRow(entry.path, false);
+    setOutlines((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
   // Focus may follow an action only while the user has not moved elsewhere.
   const mayTakeFocus = () => {
@@ -633,18 +790,61 @@ export function FileTree({
     const entry = entryAt(path);
     if (!entry) return;
     const folder = entry.kind === "folder";
-    const go = (next: string | undefined | null) => {
+    const go = (file: string | undefined, heading?: Element | null) => {
       event.preventDefault();
-      if (next) focusRow(next);
+      if (heading instanceof HTMLElement) heading.focus();
+      else if (file) focusRow(file);
     };
     const command = mac ? event.metaKey : event.ctrlKey;
     const key = event.key;
-    if (key === "ArrowDown") return go(paths[index + 1]);
-    if (key === "ArrowUp") return go(paths[index - 1]);
+    // Only inspect the adjacent file's outline, even in a large tree.
+    const chapter = target.classList.contains("tree-chapter");
+    const heading = (file: string | undefined, edge: "first" | "last") =>
+      file
+        ? elements.current
+            .get(file)
+            ?.nextElementSibling?.querySelector<HTMLElement>(
+              `.tree-chapter:${edge}-child`,
+            )
+        : null;
+    if (key === "ArrowDown")
+      return go(
+        paths[index + 1],
+        chapter ? target.nextElementSibling : heading(path, "first"),
+      );
+    if (key === "ArrowUp")
+      return chapter
+        ? go(path, target.previousElementSibling)
+        : go(paths[index - 1], heading(paths[index - 1], "last"));
     if (key === "Home") return go(paths[0]);
-    if (key === "End") return go(paths.at(-1));
+    if (key === "End") return go(paths.at(-1), heading(paths.at(-1), "last"));
+    if (
+      owner &&
+      files &&
+      command &&
+      !event.shiftKey &&
+      !event.altKey &&
+      key.toLowerCase() === "z"
+    ) {
+      if (files.undo({ focus: true })) event.preventDefault();
+      return;
+    }
+    if (chapter) {
+      if (key === "ArrowLeft") return go(path);
+      if (key === "Enter" || key === " ") {
+        event.preventDefault();
+        target.click();
+      }
+      return;
+    }
+    const outline = view === "folders" && hasOutline(entry);
     if (key === "ArrowRight") {
       event.preventDefault();
+      if (outline) {
+        if (!outlines.has(entry.id)) toggleChapters(entry);
+        else heading(path, "first")?.focus();
+        return;
+      }
       if (!folder) return;
       if (!isOpen(path)) toggle(path);
       else if (parentPath(paths[index + 1] || "") === path)
@@ -653,7 +853,8 @@ export function FileTree({
     }
     if (key === "ArrowLeft") {
       event.preventDefault();
-      if (folder && isOpen(path)) toggle(path);
+      if (outline && outlines.has(entry.id)) toggleChapters(entry);
+      else if (folder && isOpen(path)) toggle(path);
       else if (paths.includes(parentPath(path))) focusRow(parentPath(path));
       return;
     }
@@ -681,10 +882,6 @@ export function FileTree({
     if (key === "Delete" || (mac && event.metaKey && key === "Backspace")) {
       event.preventDefault();
       void files.remove(entry, { focus: true, neighbor: neighbor(path) });
-      return;
-    }
-    if (command && !event.shiftKey && !event.altKey && key.toLowerCase() === "z") {
-      if (files.undo({ focus: true })) event.preventDefault();
       return;
     }
     if (event.code === "KeyC" && event.altKey) {
@@ -788,6 +985,8 @@ export function FileTree({
   // through `handlers`, which holds those of the latest render.
   const latest: RowHandlers = {
     focus: (path) => setCursor(path),
+    focusRow,
+    toggleChapters,
     click: (entry) => {
       focusRow(entry.path, false);
       if (entry.kind === "folder") toggle(entry.path);
@@ -837,7 +1036,7 @@ export function FileTree({
           element.focus({ preventScroll: true });
       }
       return () => {
-        if (document.activeElement === element) refocus.current = path;
+        if (rowPath(document.activeElement) === path) refocus.current = path;
         // The row's new element may have mounted first.
         if (elements.current.get(path) === element)
           elements.current.delete(path);
@@ -877,7 +1076,13 @@ export function FileTree({
         setsize={row.setsize}
         posinset={row.posinset}
         nested={nested}
-        open={folder && isOpen(e.path)}
+        open={
+          folder
+            ? isOpen(e.path)
+            : nested && hasOutline(e)
+              ? outlines.has(e.id)
+              : undefined
+        }
         active={!folder && e.id === id}
         editing={editing}
         busy={!!files?.isBusy(e.path)}

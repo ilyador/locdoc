@@ -2,35 +2,37 @@ import Foundation
 
 enum EditorInk {
     private static let declaration = try! NSRegularExpression(
-        pattern: #"(?m)^\s*(=+)\s*(?:function\s+)?([\p{L}_][\p{L}\p{N}_]*)"#)
+        pattern: #"(?m)^[ \t]*(=+)[ \t]*(?:function[ \t]+)?([\p{L}_][\p{L}\p{N}_]*)"#)
     private static let comments = try! NSRegularExpression(pattern: #"//[^\n]*|/\*[\s\S]*?(?:\*/|$)"#)
     private static let divert = try! NSRegularExpression(pattern: #"(?:->|<-)\s*([\p{L}\p{N}_.]*)$"#)
 
     static func maskComments(_ source: String) -> String {
         guard source.contains("/") else { return source }
-        var units = Array(source.utf16)
-        for match in comments.matches(in: source, range: NSRange(location: 0, length: units.count)) {
-            for i in match.range.location..<NSMaxRange(match.range) where units[i] != 10 { units[i] = 32 }
+        return comments.maskingText(in: source)
+    }
+
+    static func declarations(in source: String, visit: (String, Bool, Int) -> Void) {
+        let visible = maskComments(source)
+        let text = visible as NSString
+        for match in declaration.matches(in: visible, range: NSRange(location: 0, length: text.length)) {
+            let marker = match.range(at: 1)
+            visit(text.substring(with: match.range(at: 2)), marker.length > 1, marker.location)
         }
-        return String(decoding: units, as: UTF16.self)
     }
 
     static func targets(in source: String) -> [String] {
-        let visible = maskComments(source)
-        let text = visible as NSString
         var names = ["END", "DONE"]
         var seen = Set(names)
         var knot: String?
-        for match in declaration.matches(in: visible, range: NSRange(location: 0, length: text.length)) {
-            let name = text.substring(with: match.range(at: 2))
+        declarations(in: source) { name, isKnot, _ in
             let target: String
-            if match.range(at: 1).length > 1 {
+            if isKnot {
                 knot = name
                 target = name
             } else if let knot {
                 target = knot + "." + name
             } else {
-                continue
+                return
             }
             if seen.insert(target).inserted { names.append(target) }
         }
@@ -107,5 +109,16 @@ extension EditorInk {
                 }
             }
         }
+    }
+}
+
+// Preserve source offsets and line boundaries while ignoring non-story text.
+extension NSRegularExpression {
+    func maskingText(in source: String) -> String {
+        var units = Array(source.utf16)
+        for match in matches(in: source, range: NSRange(location: 0, length: units.count)) {
+            for i in match.range.location..<NSMaxRange(match.range) where units[i] != 10 { units[i] = 32 }
+        }
+        return String(decoding: units, as: UTF16.self)
     }
 }

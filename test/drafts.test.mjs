@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
-import { DraftJournal, hasUnstoredDrafts } from "../src/drafts.ts";
+import {
+  DraftJournal,
+  hasUnstoredDrafts,
+  previewDraftText,
+} from "../src/drafts.ts";
 import {
   captureInsertion,
   insertAttachment,
@@ -66,6 +70,17 @@ test("offline draft survives closing and reopening a document from its saved ser
   assert.equal(first.stored, true);
   first.dispose();
   original.destroy();
+  const bootstrap = () => Y.encodeStateAsUpdate(snapshot);
+  assert.equal(
+    await previewDraftText(key, bootstrap, "Hello", {}),
+    "Hello UNSAVED 👋",
+  );
+  assert.equal(
+    await previewDraftText(key, bootstrap, "Hello", {
+      collaborationEpoch: "rebuilt",
+    }),
+    "Hello",
+  );
   const reopened = new DraftJournal(snapshot, key);
   await reopened.restore(true);
   reopened.bind("server");

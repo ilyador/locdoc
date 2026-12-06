@@ -415,6 +415,7 @@ final class EditorControls {
     @ObservationIgnored weak var view: UITextView?
     @ObservationIgnored var projection = EditorProjection()
     @ObservationIgnored var inkBlocks: [NSRange] = []
+    var chapter: EditorReading.Target?
     var marker: EditorAnchor.Position.ID?
     var dismissNote = 0
     var noteAnchor: EditorAnchor?

@@ -131,6 +131,7 @@ export const MarkdownEditor = forwardRef<
 ) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const reading = useRef<ReturnType<typeof rememberEditorScroll>>(undefined);
   const undoHistory = useRef<Y.UndoManager | null>(null);
   const [commentHost] = useState(() => document.createElement("div"));
   const commentExtension = useRef<ReturnType<typeof commentLayer> | null>(null);
@@ -234,6 +235,9 @@ export const MarkdownEditor = forwardRef<
       },
       measure() {
         view.current?.requestMeasure();
+      },
+      jump(pos) {
+        reading.current?.jump(pos);
       },
       revealComment(id) {
         if (view.current) commentExtension.current?.reveal(view.current, id);
@@ -368,12 +372,13 @@ export const MarkdownEditor = forwardRef<
     };
     text.observe(inspect);
     callbacks.current.onChange?.(text.toString());
-    const stopRemembering = scrollKey
+    reading.current = scrollKey
       ? rememberEditorScroll(v, scrollKey, text)
       : undefined;
     return () => {
       // Capture while the view and its DOM geometry still exist.
-      stopRemembering?.();
+      reading.current?.destroy();
+      reading.current = undefined;
       alive = false;
       text.unobserve(inspect);
       view.current = null;

@@ -5,6 +5,51 @@ import XCTest
 final class EditorProjectionTests: XCTestCase {
     private let record = "[[comment(Sam): Hello]]"
 
+    func testMarkdownChaptersKeepVisibleLabelsAndSourceOffsets() async throws {
+        let source = [
+            "😀 Notes", "======", "", "   # **First** [*draft*](doc.md) &amp; `a*b` ###",
+            "~~~", "## Example", "~~~", "", "    # Code", "", "> ## Repeated", "- #### Repeated",
+            "###### ![Map](map.png) ~~old~~ \\* <https://example.org>", "#", "####### Too deep",
+            "# One" + record + "Two", "# " + record, "## `" + record + "`", record, "### עברית [notes] <b>literal</b>",
+        ].joined(separator: "\n")
+        let chapters = try await Chapter.read(source, format: "md")
+        XCTAssertEqual(chapters.map(\.title), [
+            "First draft & a*b", "Repeated", "Repeated", "Map old * https://example.org",
+            "OneTwo", record, "עברית [notes] <b>literal</b>",
+        ])
+        XCTAssertEqual(chapters.map(\.level), [1, 2, 4, 6, 1, 2, 3])
+        XCTAssertEqual(chapters.map(\.depth), [0, 1, 2, 3, 0, 1, 2])
+        XCTAssertEqual(chapters.map(\.offset), ["   #", "> ##", "- ####", "###### !", "# One", "## `", "### עברית"]
+            .map { (source as NSString).range(of: $0).location })
+        let plain = try await Chapter.read(source, format: "txt")
+        XCTAssertTrue(plain.isEmpty)
+    }
+
+    func testStoryChaptersExcludeNotesAndComments() async throws {
+        let screenplay = [
+            "INT. ROOM - DAY #1#", "", "# Act *one*", "/*", "# Hidden", ".Hidden", "*/",
+            "## _Later_ [[note]]", ".FLASHBACK " + record, "", "חוץ. רחוב",
+        ].joined(separator: "\n")
+        let scenes = try await Chapter.read(screenplay, format: "fountain")
+        XCTAssertEqual(scenes.map(\.title), ["INT. ROOM - DAY 1", "Act one", "Later", "FLASHBACK", "חוץ. רחוב"])
+        XCTAssertEqual(scenes.map(\.level), [1, 1, 2, 3, 3])
+        XCTAssertEqual(scenes.last?.offset, (screenplay as NSString).range(of: "חוץ").location)
+        let story = "# tag\n/*\n=== hidden ===\n*/\n // = skipped\n  === start_here(x) ===\n= étape // comment\n== function add(x, y)\n===\nStory"
+        let knots = try await Chapter.read(story, format: "ink")
+        XCTAssertEqual(knots.map(\.title), ["start_here", "étape", "add"])
+        XCTAssertEqual(knots.map(\.level), [1, 2, 1])
+        XCTAssertEqual(knots.first?.offset, (story as NSString).range(of: "  ===").location)
+    }
+
+    func testChapterJumpFollowsShiftedDuplicateButRejectsAmbiguity() async throws {
+        let source = "# Repeat\n# Repeat"
+        let chapters = try await Chapter.read(source, format: "md")
+        let jump = try XCTUnwrap(ChapterJump(document: "doc", chapter: try XCTUnwrap(chapters.last), in: chapters))
+        let shifted = try await Chapter.read("A much longer introduction\n\n" + source, format: "md")
+        XCTAssertEqual(jump.resolve(in: shifted), shifted.last?.offset)
+        XCTAssertNil(jump.resolve(in: Array(shifted.dropFirst())))
+    }
+
     func testItalicAndBoldToggleIndependentlyAndExcludeSelectionWhitespace() throws {
         let replica = try Replica()
         _ = try replica.edit(TextEdit(range: NSRange(), text: " word \n"))

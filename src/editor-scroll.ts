@@ -125,9 +125,9 @@ export function rememberEditorScroll(
 ) {
   const pane = view.dom.closest<HTMLElement>(".writing-pane");
   if (!pane) return;
-  const saved = load(key);
+  let following = load(key);
   let active = true;
-  let readerControlled = saved === null;
+  let readerControlled = following === null;
   let stored: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
@@ -154,15 +154,17 @@ export function rememberEditorScroll(
       canvas,
     });
   };
+  const store = (value: string) => {
+    if (value === stored) return;
+    localStorage.setItem(key, value);
+    stored = value;
+  };
   const record = () => {
     clearTimeout(timer);
     timer = undefined;
     if (!active || !readerControlled) return;
     try {
-      const value = position();
-      if (value === stored) return;
-      localStorage.setItem(key, value);
-      stored = value;
+      store(position());
     } catch {
       // Layout or storage can be unavailable, especially as a page closes.
     }
@@ -181,6 +183,7 @@ export function rememberEditorScroll(
   // hands scrolling back to the reader.
   const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
   const stopRestoring = () => {
+    following = null;
     readerControlled = true;
     if (frame !== undefined) window.cancelAnimationFrame(frame);
     frame = undefined;
@@ -192,7 +195,22 @@ export function rememberEditorScroll(
   };
   // Only the document pane may scroll. CodeMirror's default scrolling also
   // walks page ancestors and can invoke native viewport scrolling on iOS.
-  if (saved !== null) {
+  // CodeMirror keeps one pending scroll target. A concurrent edit maps it
+  // to a new object before measurement, preserving its alignment. Reserve
+  // top/start alignment for pane positioning. Caret, search and command
+  // scrolling use nearest on at least one axis.
+  let pending: (() => void) | undefined;
+  let handling = false;
+  const scrolled = EditorView.scrollHandler.of((_, __, options) => {
+    const apply = pending;
+    pending = undefined;
+    if (!apply || options.y !== "start" || options.x !== "start") return false;
+    apply();
+    return true;
+  });
+  const follow = (saved: Reading | number) => {
+    following = saved;
+    const current = () => active && following === saved;
     for (const event of inputs)
       window.addEventListener(event, stopRestoring, {
         capture: true,
@@ -202,7 +220,7 @@ export function rememberEditorScroll(
       view.requestMeasure({
         read: () => Math.max(0, pane.scrollHeight - pane.clientHeight),
         write: (limit) => {
-          if (!active || readerControlled) return;
+          if (!current()) return;
           pane.scrollTop = Math.min(saved, limit);
           stopRestoring();
         },
@@ -227,7 +245,7 @@ export function rememberEditorScroll(
         view.requestMeasure({
           key: alignment,
           read: () => {
-            if (!active || readerControlled) return 0;
+            if (!current()) return 0;
             const pos = target();
             const top = canvas
               ? view.documentTop
@@ -238,8 +256,7 @@ export function rememberEditorScroll(
           write: (delta) => {
             // Virtualized text can resize as it is measured. Once aligned,
             // leave the scroll layer alone instead of reissuing a scroll.
-            if (active && !readerControlled && Math.abs(delta) >= 1)
-              pane.scrollTop += delta;
+            if (current() && Math.abs(delta) >= 1) pane.scrollTop += delta;
           },
         });
       // Text CodeMirror has not drawn has only an estimated place, and WebKit
@@ -251,12 +268,8 @@ export function rememberEditorScroll(
       // draws around the new position in the same pass. Only the line's
       // block can be read during an update: the alignment within the line
       // follows in this pass, and once more after the drawn lines settle.
-      let request: unknown = null;
-      let handling = false;
-      const scrolled = (_: EditorView, __: unknown, options: unknown) => {
-        if (options !== request) return false;
-        request = null;
-        if (active && !readerControlled)
+      const movePane = () => {
+        if (current())
           pane.scrollTop +=
             view.documentTop +
             view.lineBlockAt(target()).top +
@@ -264,23 +277,20 @@ export function rememberEditorScroll(
             pane.getBoundingClientRect().top;
         align();
         realign();
-        return true;
       };
       const restore = () => {
-        if (!active || readerControlled) return;
+        if (!current()) return;
         const pos = target();
         if (!canvas && (pos < view.viewport.from || pos > view.viewport.to)) {
-          const scroll = EditorView.scrollIntoView(pos, { y: "start" });
-          request = scroll.value;
+          const scroll = EditorView.scrollIntoView(pos, {
+            y: "start",
+            x: "start",
+          });
+          pending = movePane;
           view.dispatch({
             effects: handling
               ? scroll
-              : [
-                  StateEffect.appendConfig.of(
-                    EditorView.scrollHandler.of(scrolled),
-                  ),
-                  scroll,
-                ],
+              : [StateEffect.appendConfig.of(scrolled), scroll],
           });
           handling = true;
           return;
@@ -288,7 +298,7 @@ export function rememberEditorScroll(
         align();
       };
       const realign = () => {
-        if (!active || readerControlled || frame !== undefined) return;
+        if (!current() || frame !== undefined) return;
         frame = window.requestAnimationFrame(() => {
           frame = undefined;
           restore();
@@ -304,12 +314,33 @@ export function rememberEditorScroll(
       void document.fonts?.ready.then(realign);
       restore();
     }
-  }
+  };
+  if (following !== null) follow(following);
   pane.addEventListener("scroll", scroll, { passive: true });
   pane.addEventListener("scrollend", record);
   window.addEventListener("pagehide", record);
   document.addEventListener("visibilitychange", visibility);
-  return () => {
+  const jump = (pos: number) => {
+    stopRestoring();
+    const destination = {
+      at: Y.relativePositionToJSON(
+        Y.createRelativePositionFromTypeIndex(text, pos),
+      ),
+      pos,
+      offset: -14,
+      canvas: false,
+    };
+    // A reader can leave before the distant line is drawn. Remember the
+    // requested passage instead of sampling a transient viewport.
+    readerControlled = false;
+    try {
+      store(JSON.stringify(destination));
+    } catch {
+      // Storage can be unavailable while navigation still works.
+    }
+    follow(destination);
+  };
+  const destroy = () => {
     if (!active) return;
     record();
     active = false;
@@ -319,4 +350,5 @@ export function rememberEditorScroll(
     window.removeEventListener("pagehide", record);
     document.removeEventListener("visibilitychange", visibility);
   };
+  return { jump, destroy };
 }

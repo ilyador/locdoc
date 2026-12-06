@@ -159,6 +159,16 @@ export async function api<T = unknown>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
+  return readWithPreview<T>(path, init);
+}
+
+// Persistent views such as outlines can show a downloaded copy during a slow
+// read and still receive the final result when the tree version stays the same.
+export async function readWithPreview<T>(
+  path: string,
+  init?: RequestInit,
+  preview?: (body: T) => Promise<void>,
+): Promise<T> {
   const network = apiRequest<T>(path, init);
   if (
     (init?.method || "GET").toUpperCase() !== "GET" ||
@@ -166,6 +176,7 @@ export async function api<T = unknown>(
     navigator.onLine === false
   )
     return network;
+  let pending = true;
   const local = cachedRead<T>(path)
     .catch(() => undefined)
     .then(async (cached) => {
@@ -173,9 +184,20 @@ export async function api<T = unknown>(
       // Wi-Fi can remain connected while the server is unreachable. Do not
       // make opening a downloaded document wait for a TCP timeout.
       await retryDelay(650, init?.signal);
+      if (!pending) return network;
       return projectRead(path, await projectComments(path, cached.body));
     });
-  return Promise.race([network, local]);
+  try {
+    if (!preview) return await Promise.race([network, local]);
+    void local
+      .then((body) =>
+        pending && !init?.signal?.aborted ? preview(body) : undefined,
+      )
+      .catch(() => {});
+    return await network;
+  } finally {
+    pending = false;
+  }
 }
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const read = (init?.method || "GET").toUpperCase() === "GET";

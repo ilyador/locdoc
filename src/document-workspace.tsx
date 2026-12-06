@@ -11,6 +11,8 @@ import { createPortal } from "react-dom";
 import { WarningCircle, X } from "@phosphor-icons/react";
 import { api, send } from "./api";
 import { MarkdownEditor } from "./editor";
+import { readHeadings } from "./read-headings";
+import { resolveChapter, type ChapterTarget } from "./use-chapters";
 import { InkPlayer } from "./ink-player";
 import type { EditorHandle, LinkTarget, Selection } from "./editor-types";
 import { FolderShare, type ShareAccess } from "./sharing";
@@ -175,6 +177,63 @@ export function DocumentWorkspace({
   const error = documentError || workspace.error;
   const [apiKey, setApiKey] = useState("");
   const editor = useRef<EditorHandle>(null);
+  const { setChapterSource } = frame;
+  useLayoutEffect(() => {
+    if (session)
+      setChapterSource({
+        id: session.id,
+        text: session.ydoc.getText("content"),
+      });
+    else if (id && documentError) setChapterSource({ id, text: null });
+    else return;
+    return () => setChapterSource(null);
+  }, [session, id, !!documentError, setChapterSource]);
+  const requested = workspace.chapter;
+  const shownChapter = useRef<typeof requested>(null);
+  useLayoutEffect(() => {
+    if (
+      !requested ||
+      requested === shownChapter.current ||
+      requested.id !== session?.id ||
+      !editor.current
+    )
+      return;
+    const text = session.ydoc.getText("content");
+    const request = new window.AbortController();
+    const { signal } = request;
+    const cancel = () => {
+      shownChapter.current = requested;
+      request.abort();
+    };
+    for (const event of ["wheel", "touchstart", "pointerdown", "keydown"])
+      window.addEventListener(event, cancel, {
+        capture: true,
+        passive: true,
+        signal,
+      });
+    const jump = async () => {
+      // Allow one concurrent edit during parsing without chasing a moving target indefinitely.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const source = text.toString();
+        const list = await readHeadings(source, format, signal);
+        if (signal.aborted) return;
+        if (text.toString() !== source) continue;
+        const pos = resolveChapter(list, requested.target);
+        if (pos === undefined)
+          tell("That heading has changed. Choose it again in Folders.");
+        else editor.current?.jump(pos);
+        return cancel();
+      }
+      tell("That heading has changed. Choose it again in Folders.");
+      cancel();
+    };
+    void jump().catch(() => {
+      if (signal.aborted) return;
+      tell("Could not open this heading.");
+      cancel();
+    });
+    return () => request.abort();
+  }, [requested, session, format, tell]);
   // Appearance changes happen outside CodeMirror's DOM. Measure after the
   // updated CSS applies, keeping selection and caret geometry in sync.
   useLayoutEffect(() => {
@@ -257,12 +316,13 @@ export function DocumentWorkspace({
       dialog.current?.showModal();
     else dialog.current?.close();
   }, [panel]);
-  const openDocument = async (next: string | null) => {
+  const openDocument = async (next: string | null, target?: ChapterTarget) => {
     try {
       const moved = await navigate(
         id,
         next,
         () => session?.drafts.flush() || Promise.resolve(),
+        target,
       );
       if (moved && window.innerWidth <= 760) setSidebar(false);
       return moved;
@@ -273,8 +333,8 @@ export function DocumentWorkspace({
       return false;
     }
   };
-  const choose = (entry: Entry) => {
-    void openDocument(entry.id);
+  const choose = (entry: Entry, target?: ChapterTarget) => {
+    void openDocument(entry.id, target);
   };
   const upload = (file: File) =>
     action(() =>

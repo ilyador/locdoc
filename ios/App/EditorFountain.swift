@@ -1,6 +1,9 @@
 import Foundation
 
 struct EditorFountain {
+    static let inline = try! NSRegularExpression(
+        pattern: #"(?<!\\)(\*{1,3}|_)(?=\S)(.+?\S|\S)\1"#)
+    static let sceneNumber = try! NSRegularExpression(pattern: #"#([\w.-]+)#\s*$"#)
     enum Role {
         case action, scene, cue, dialogue, parenthetical, transition, centered, lyric, note, section, title, credit,
             metadata, synopsis, pageBreak

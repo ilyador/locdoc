@@ -23,7 +23,7 @@ import {
   HighlightStyle,
 } from "@codemirror/language";
 import { highlightTree, tags } from "@lezer/highlight";
-import { commentMarkdown } from "./comment-syntax";
+import { commentMarkdown, writingBlocks } from "./comment-syntax";
 import {
   commentSplitLine,
   hiddenAfter,
@@ -577,7 +577,7 @@ function previewLines(state: EditorState) {
 // CommonMark's structure so annotations remain safe in other Markdown editors.
 export const markdownWriting = markdown({
   base: markdownLanguage,
-  extensions: [commentMarkdown, { remove: ["SetextHeading"] }],
+  extensions: [commentMarkdown, writingBlocks],
 });
 const markdownSupport = [
   markdownWriting,

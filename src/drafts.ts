@@ -169,6 +169,134 @@ async function records(key: string): Promise<Draft[]> {
     request.onerror = () => reject(request.error);
   });
 }
+export async function documentDraftKey(
+  owner: boolean,
+  token: string | undefined,
+  id: string,
+) {
+  return (owner ? "owner" : await textHash(token || "guest")) + "/" + id;
+}
+
+type DraftVersion = {
+  lineEndingMigrated?: boolean;
+  collaborationEpoch?: string;
+};
+
+// An outline must see the same recoverable edits as opening the file, without
+// claiming the outbox, writing recovery records or starting a collaboration session.
+export async function previewDraftText(
+  key: string,
+  bootstrap: () => Uint8Array,
+  fallback: string,
+  version: DraftVersion,
+) {
+  const drafts = await records(key).catch(() => []);
+  if (!drafts.length) return fallback;
+  const doc = new Y.Doc();
+  try {
+    const text = doc.getText("content");
+    Y.applyUpdate(doc, bootstrap());
+    mergeDrafts(doc, drafts, version);
+    return text.toString();
+  } finally {
+    doc.destroy();
+  }
+}
+
+function mergeDrafts(
+  base: Y.Doc,
+  drafts: Draft[],
+  options: DraftVersion,
+  origin?: unknown,
+) {
+  const restored: Draft[] = [];
+  if (!drafts.length) return { restored, quarantined: [] };
+  const recoveries = drafts.filter((draft) => draft.recovery);
+  for (const { record } of recoveryMemory.values()) {
+    if (record.key === drafts[0].key) recoveries.push(record);
+  }
+  let trial = new Y.Doc();
+  trial.getText("content");
+  Y.applyUpdate(trial, Y.encodeStateAsUpdate(base));
+  const quarantined: {
+    record: Draft;
+    reason: string;
+    text: string | null;
+  }[] = [];
+  try {
+    for (const draft of drafts) {
+      if (draft.recovery) continue;
+      if (
+        recoveries.some(
+          (record) =>
+            record.key === draft.key &&
+            ((record.recovery?.originalWriter === draft.writer &&
+              record.recovery.originalToken === draft.token) ||
+              record.recovery?.originals?.some(
+                (original) =>
+                  original.writer === draft.writer &&
+                  original.token === draft.token,
+              )),
+        )
+      )
+        continue;
+      if (
+        (draft.collaborationEpoch ?? "") !== (options.collaborationEpoch ?? "")
+      ) {
+        quarantined.push({
+          record: draft,
+          reason:
+            "This document was rebuilt from its saved text. Download the previous draft for recovery instead of merging incompatible history.",
+          text: null,
+        });
+        continue;
+      }
+      if (options.lineEndingMigrated && (draft.formatVersion ?? 1) < 2) {
+        quarantined.push({
+          record: draft,
+          reason:
+            "This older draft used different line endings. Download it for recovery instead of merging it automatically.",
+          text: null,
+        });
+        continue;
+      }
+      let candidate: Y.Doc | undefined;
+      try {
+        if (!(draft.state instanceof Uint8Array))
+          throw new Error("Invalid draft update");
+        candidate = new Y.Doc();
+        candidate.getText("content");
+        Y.applyUpdate(candidate, Y.encodeStateAsUpdate(trial));
+        Y.applyUpdate(candidate, draft.state);
+        if (!plainText(candidate)) throw new Error("Draft is not plain text");
+        trial.destroy();
+        trial = candidate;
+        candidate = undefined;
+        restored.push(draft);
+      } catch {
+        quarantined.push({
+          record: draft,
+          reason:
+            "This local draft could not be merged safely. Its original update is available for recovery.",
+          text: null,
+        });
+      } finally {
+        candidate?.destroy();
+      }
+    }
+    if (restored.length) {
+      Y.applyUpdate(
+        base,
+        Y.encodeStateAsUpdate(trial, Y.encodeStateVector(base)),
+        origin,
+      );
+    }
+    return { restored, quarantined };
+  } finally {
+    trial.destroy();
+  }
+}
+
 async function mutate(change: (store: IDBObjectStore) => void) {
   const database = await db();
   return new Promise<void>((resolve, reject) => {
@@ -315,10 +443,7 @@ export class DraftJournal {
     this.keepAccepted = keepAccepted;
     journals.add(this);
   }
-  async restore(
-    editable: boolean,
-    options: { lineEndingMigrated?: boolean; collaborationEpoch?: string } = {},
-  ) {
+  async restore(editable: boolean, options: DraftVersion = {}) {
     this.collaborationEpoch = options.collaborationEpoch ?? "";
     // A viewer has no outbox to replay; unavailable IndexedDB must not block a
     // public read-only document or even delay it for a storage permission.
@@ -330,91 +455,21 @@ export class DraftJournal {
       this.storageFailed();
       return;
     }
-    let trial = new Y.Doc();
-    trial.getText("content");
-    Y.applyUpdate(trial, Y.encodeStateAsUpdate(this.ydoc));
-    const quarantined: {
-      record: Draft;
-      reason: string;
-      text: string | null;
-    }[] = [];
-    try {
-      for (const draft of drafts) {
-        if (draft.recovery) {
-          recoveryMemory.set(recoveryId(draft), {
-            record: draft,
-            durable: true,
-          });
-          continue;
-        }
-        if (
-          [...recoveryMemory.values()].some(
-            ({ record }) =>
-              record.key === this.key &&
-              ((record.recovery?.originalWriter === draft.writer &&
-                record.recovery.originalToken === draft.token) ||
-                record.recovery?.originals?.some(
-                  (original) =>
-                    original.writer === draft.writer &&
-                    original.token === draft.token,
-                )),
-          )
-        )
-          continue;
-        if ((draft.collaborationEpoch ?? "") !== this.collaborationEpoch) {
-          quarantined.push({
-            record: draft,
-            reason:
-              "This document was rebuilt from its saved text. Download the previous draft for recovery instead of merging incompatible history.",
-            text: null,
-          });
-          continue;
-        }
-        if (options.lineEndingMigrated && (draft.formatVersion ?? 1) < 2) {
-          quarantined.push({
-            record: draft,
-            reason:
-              "This older draft used different line endings. Download it for recovery instead of merging it automatically.",
-            text: null,
-          });
-          continue;
-        }
-        let candidate: Y.Doc | undefined;
-        try {
-          if (!(draft.state instanceof Uint8Array))
-            throw new Error("Invalid draft update");
-          candidate = new Y.Doc();
-          candidate.getText("content");
-          Y.applyUpdate(candidate, Y.encodeStateAsUpdate(trial));
-          Y.applyUpdate(candidate, draft.state);
-          if (!plainText(candidate)) throw new Error("Draft is not plain text");
-          trial.destroy();
-          trial = candidate;
-          candidate = undefined;
-          this.restored.push(draft);
-        } catch {
-          quarantined.push({
-            record: draft,
-            reason:
-              "This local draft could not be merged safely. Its original update is available for recovery.",
-            text: null,
-          });
-        } finally {
-          candidate?.destroy();
-        }
-      }
-      if (this.restored.length) {
-        Y.applyUpdate(
-          this.ydoc,
-          Y.encodeStateAsUpdate(trial, Y.encodeStateVector(this.ydoc)),
-          this,
-        );
-        this.pending = true;
-        this.stored = true;
-        this.revision++;
-      }
-    } finally {
-      trial.destroy();
+    const { restored, quarantined } = mergeDrafts(
+      this.ydoc,
+      drafts,
+      options,
+      this,
+    );
+    for (const record of drafts) {
+      if (record.recovery)
+        recoveryMemory.set(recoveryId(record), { record, durable: true });
+    }
+    this.restored.push(...restored);
+    if (restored.length) {
+      this.pending = true;
+      this.stored = true;
+      this.revision++;
     }
     await this.quarantine(quarantined);
     this.changed();

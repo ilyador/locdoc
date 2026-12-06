@@ -13,7 +13,6 @@ import {
   EditorView,
   type DecorationSet,
 } from "@codemirror/view";
-import { commentParser } from "./comment-syntax";
 import {
   sameSourceComments,
   shownLines,
@@ -22,6 +21,7 @@ import {
 } from "./editor-comments";
 import {
   editFountain,
+  fountainInlineParser,
   moveEditingLine,
   parseFountain,
   type FountainKind,
@@ -32,11 +32,6 @@ import { directionSyntax } from "./text-direction";
 import { previewSelection } from "./editor-engagement";
 import { FountainSpeakerColors } from "./fountain-speaker-colors";
 
-// Reuse the established delimiter parser, with Fountain's underscore semantics.
-// Prefixing each isolated line prevents Markdown block rules from reclassifying it.
-export const fountainInlineParser = commentParser.configure({
-  remove: ["InlineCode", "HTMLTag", "Autolink", "Link", "Image"],
-});
 export const fountainScript = Facet.define<
   FountainScript,
   FountainScript | null

@@ -3,6 +3,7 @@ import { sourceComments } from "./comment-syntax";
 // Keep original line numbers in compiler messages. Locdoc annotations belong
 // to the authoring surface, never the story's output.
 export function inkSource(source: string) {
+  if (!source.includes("[[comment(")) return source;
   const chars = source.split("");
   for (const record of sourceComments(source, true))
     for (let at = record.from; at < record.to; at++)
@@ -14,6 +15,16 @@ export function withoutInkComments(source: string) {
   return source.replace(/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*/g, (text) =>
     text.replace(/[^\n]/g, " "),
   );
+}
+
+// Completion and chapter navigation read the same single-line declarations
+// after masking comments. A bare separator cannot name the next line of prose.
+export function* inkDeclarations(visible: string) {
+  for (const match of visible.matchAll(
+    /^[\t ]*(=+)[\t ]*(?:function[\t ]+)?([\p{L}_][\p{L}\p{N}_]*)/gmu,
+  )) {
+    yield { name: match[2], knot: match[1].length > 1, from: match.index };
+  }
 }
 
 export function inkPath(from: string, relative: string) {

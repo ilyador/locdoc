@@ -103,7 +103,17 @@ test("folder navigation preserves capability and selection in the URL and loads 
   assert.equal(hook.result.current.sidebarView, "folders");
   assert.equal(hook.result.current.entries.length, 3);
   assert.equal(hook.result.current.expanded.size, 0);
+  const initial = hook.result.current.initialDocument;
+  const target = { title: "Chapter", level: 1, occurrence: 0, count: 1 };
+  await act(() => hook.result.current.navigate("b", "b", async () => {}, target));
+  assert.ok(
+    initial && hook.result.current.initialDocument === initial,
+    "a heading jump keeps the shared document's editor session",
+  );
+  assert.deepEqual(hook.result.current.chapter, { id: "b", target });
+  assert.equal(location.search, "?doc=b");
   await act(() => hook.result.current.navigate("b", "a", async () => {}));
+  assert.equal(hook.result.current.chapter, null);
   assert.equal(location.pathname, "/s/folder-token");
   assert.equal(location.search, "?doc=a");
   assert.equal(hook.result.current.initialDocument, null);
