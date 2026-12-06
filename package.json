@@ -7,6 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node scripts/preserve-spelling.mjs",
     "dev": "cargo run",
     "start": "node --env-file-if-exists=.env scripts/start.mjs",
     "build": "vite build && cargo build --release",

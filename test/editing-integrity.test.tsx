@@ -274,6 +274,121 @@ function mount(source: string, path = "Note.md") {
   };
 }
 
+test("a first click leaves Chromium free to focus and spellcheck the whole editor", async () => {
+  // CodeMirror detects the browser at module load. Use a fresh instance for
+  // this case so other tests keep their normal platform.
+  const agent = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: "Chrome/140",
+  });
+  const moduleURL = import.meta.resolve("@codemirror/view");
+  const { EditorView: ChromeView } = await import(moduleURL + "?chrome");
+  const view = new ChromeView({
+    parent: document.body,
+    doc: "Mispelled words here.\nType here.",
+    extensions: ChromeView.contentAttributes.of({ spellcheck: "true" }),
+  });
+  try {
+    // jsdom does not reflect these editable attributes.
+    Object.defineProperties(view.contentDOM, {
+      isContentEditable: { value: true },
+      spellcheck: { value: true },
+    });
+    // jsdom has no layout for CodeMirror's modified-click hit testing.
+    view.posAndSideAtCoords = () => ({ pos: 3, assoc: 1 });
+    const click = new window.MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
+    view.contentDOM.lastElementChild!.dispatchEvent(click);
+    assert.equal(click.defaultPrevented, false);
+    assert.ok(
+      document.activeElement !== view.contentDOM,
+      "Avoid scripted focus",
+    );
+    const extend = new window.MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      detail: 1,
+      shiftKey: true,
+    });
+    view.contentDOM.lastElementChild!.dispatchEvent(extend);
+    assert.equal(extend.defaultPrevented, true);
+    assert.equal(view.state.selection.main.to, 3);
+    document.dispatchEvent(new window.MouseEvent("mouseup"));
+  } finally {
+    view.destroy();
+    if (agent) Object.defineProperty(navigator, "userAgent", agent);
+    else Reflect.deleteProperty(navigator, "userAgent");
+  }
+});
+
+// Native spelling marks belong to browser text nodes. Even reusing the node
+// loses its marks if reconciliation writes its whole value after native input.
+for (const [length, caret, side] of [
+  [511, 511, -1],
+  [700, 0, 1],
+  [700, 30, 1],
+  [700, 512, -1],
+  [700, 512, 1],
+  [1024, 1024, -1],
+]) {
+  test(`native typing at ${caret} (side ${side}) in a ${length}-character paragraph preserves spelling anchors`, async () => {
+    const source = "Some mispelled prose here. ".repeat(40).slice(0, length);
+    const fixture = mount(source);
+    const { view } = fixture;
+    const mutations: MutationRecord[] = [];
+    const observer = new MutationObserver((batch) => mutations.push(...batch));
+    try {
+      act(() => {
+        view.dispatch({ selection: { anchor: caret } });
+        view.focus();
+      });
+      const { node, offset } = view.domAtPos(caret, side);
+      assert.ok(node instanceof window.Text, "The caret is in prose");
+      const word = node.data.indexOf("mispelled");
+      assert.ok(word >= 0, "The edited node contains a spelling anchor");
+      window.getSelection()!.collapse(node, offset);
+      observer.observe(view.contentDOM, { characterData: true, subtree: true });
+      const input = { inputType: "insertText", data: "x", bubbles: true };
+      await act(async () => {
+        const allowed = view.contentDOM.dispatchEvent(
+          new window.InputEvent("beforeinput", { ...input, cancelable: true }),
+        );
+        assert.ok(allowed, "The browser can insert the character");
+        node.insertData(offset, "x");
+        window.getSelection()!.collapse(node, offset + 1);
+        view.contentDOM.dispatchEvent(new window.InputEvent("input", input));
+      });
+      const expected = source.slice(0, caret) + "x" + source.slice(caret);
+      await waitFor(() => assert.equal(fixture.text.toString(), expected));
+      assert.equal(view.state.doc.toString(), expected);
+      assert.equal(view.state.selection.main.head, caret + 1);
+      assert.ok(
+        view.domAtPos(caret + 1, -1).node === node,
+        "Keep the native input node",
+      );
+      const movedWord = caret - offset + word + (offset <= word ? 1 : 0);
+      assert.ok(
+        view.domAtPos(movedWord + 1).node === node,
+        "Keep the spelling anchor",
+      );
+      mutations.push(...observer.takeRecords());
+      assert.equal(
+        mutations.length,
+        1,
+        "Only the browser writes the typed character",
+      );
+    } finally {
+      observer.disconnect();
+      fixture.close();
+    }
+  });
+}
+
 test("native autocorrection updates collaborative text without changing formatting or comments", async () => {
   const source = "A **teh** word.[[comment(ana): Keep this note]]";
   for (const path of ["Note.md", "Script.fountain", "Note.txt"]) {

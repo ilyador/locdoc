@@ -2,6 +2,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+// Deployments can reuse dependencies installed before the editor fix.
+import "./scripts/preserve-spelling.mjs";
 const offlineBuild = String(Date.now());
 export default defineConfig({
   define: { __LOCDOC_OFFLINE_BUILD__: JSON.stringify(offlineBuild) },
