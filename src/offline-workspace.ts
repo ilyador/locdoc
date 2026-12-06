@@ -52,13 +52,13 @@ import {
 export type OfflineStatus = {
   message: string;
   detail: string;
-  busy: boolean;
+  ready: boolean;
   problems: QueuedFile[];
 };
 const initial: OfflineStatus = {
   message: "Preparing offline access…",
   detail: "Documents and media download automatically on this device.",
-  busy: true,
+  ready: false,
   problems: [],
 };
 let shell: Promise<ServiceWorkerRegistration> | undefined;
@@ -346,7 +346,7 @@ export function useOfflineWorkspace(
       setStatus({
         message: "Offline access unavailable",
         detail: "Use HTTPS and a browser with service worker support.",
-        busy: false,
+        ready: false,
         problems: [],
       });
       return;
@@ -429,7 +429,7 @@ export function useOfflineWorkspace(
           const active = new Set(held?.held?.map((lock) => lock.name) || []);
           if (!prior)
             update({
-              busy: true,
+              ready: false,
               message: "Preparing offline access…",
               detail: `0 of ${files.length} documents, including media`,
             });
@@ -568,12 +568,10 @@ export function useOfflineWorkspace(
             downloaded = true;
           }
           update({
-            busy: false,
+            ready: !replayErrors.length,
             message: replayErrors.length
               ? "Offline changes need review"
-              : navigator.onLine === false
-                ? "Offline · workspace ready"
-                : "Available offline",
+              : "Available offline",
             detail:
               replayErrors[0] ||
               `${files.length} documents and their media are stored on this device.`,
@@ -628,10 +626,10 @@ export function useOfflineWorkspace(
         const offline =
           error instanceof TypeError || navigator.onLine === false;
         update({
-          busy: false,
+          ready: !!(offline && complete),
           message:
             offline && complete
-              ? "Offline · workspace ready"
+              ? "Available offline"
               : offline
                 ? "Offline download incomplete"
                 : "Offline access needs attention",
@@ -667,6 +665,7 @@ export function useOfflineWorkspace(
       void drain().catch((error) => {
         if (!abort.signal.aborted)
           update({
+            ready: false,
             message: "Offline changes waiting",
             detail: (error as Error).message,
           });

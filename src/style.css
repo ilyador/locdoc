@@ -245,8 +245,8 @@ button:hover {
   user-select: none !important;
 }
 .brand-row {
-  height: calc(83px + var(--safe-top));
-  padding: calc(23px + var(--safe-top)) 20px 19px 24px;
+  height: calc(68px + var(--safe-top));
+  padding: var(--safe-top) 14px 0 16px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -292,8 +292,8 @@ button:hover {
   background: var(--hover);
 }
 .search-box {
-  height: 40px;
-  margin: 0 16px 20px;
+  height: 38px;
+  margin: 0 14px 8px;
   padding: 0 9px;
   display: flex;
   align-items: center;
@@ -396,7 +396,7 @@ button:hover {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  margin: 0 16px 10px;
+  margin: 0 14px 6px;
   border-bottom: 1px solid var(--line);
 }
 .sidebar-tabs,
@@ -438,7 +438,7 @@ button:hover {
   height: 32px;
 }
 .sidebar-folder-name {
-  padding: 0 24px 8px;
+  padding: 0 16px 6px;
   color: var(--muted);
   font-size: var(--ui-caption-size);
   overflow: hidden;
@@ -453,7 +453,8 @@ button:hover {
   text-align: match-parent;
 }
 .file-tree {
-  padding: 0 12px;
+  --row-height: max(35px, 1.4rem);
+  padding: 0 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* An edited document moves to the top of By date, and of its folder in
@@ -471,19 +472,18 @@ button:hover {
   flex-direction: column;
 }
 .tree-item {
-  --row-bg: var(--sidebar);
   position: relative;
   width: 100%;
-  height: 42px;
+  height: var(--row-height);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   border-radius: 5px;
-  font-size: var(--ui-body-size);
+  font-size: 0.90625rem;
   text-align: left;
   color: var(--secondary);
   white-space: nowrap;
-  padding-right: 8px;
+  padding-right: 2px;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
@@ -493,7 +493,6 @@ button:hover {
     color 0.15s ease;
 }
 .tree-item:hover {
-  --row-bg: var(--hover);
   background: var(--hover);
 }
 .tree-item:focus {
@@ -508,11 +507,9 @@ button:hover {
   text-overflow: ellipsis;
 }
 .tree-item.folder {
-  gap: 6px;
   font-weight: var(--weight-semibold);
 }
 .tree-item.active {
-  --row-bg: var(--accent-soft);
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: var(--weight-semibold);
@@ -534,55 +531,13 @@ button:hover {
   color: var(--muted);
   line-height: 1.7;
 }
-.new-doc {
-  height: 36px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ui-body-size);
-  text-align: left;
-  margin: 14px 17px 0;
-  border: 1px dashed #cbd3db;
-  border-radius: 6px;
-  padding: 0 12px;
-  color: var(--secondary);
-}
 .sidebar-bottom {
-  padding: 20px 17px 0;
   margin-top: auto;
 }
-.local-note {
-  font-size: var(--ui-meta-size);
-  color: var(--secondary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.status-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #628ca8;
-  display: inline-block;
-  flex-shrink: 0;
-}
-.status-dot.warn {
-  background: #b57830;
-}
-.root-path {
-  font-size: var(--ui-caption-size);
-  color: var(--muted);
-  display: block;
-  margin: 5px 0 16px 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .profile {
-  width: calc(100% + 34px);
-  margin: 18px -17px 0;
+  width: 100%;
   border-top: 1px solid var(--line);
-  padding: 15px 20px;
+  padding: 10px 16px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -590,8 +545,12 @@ button:hover {
 }
 .profile > span:nth-child(2) {
   flex: 1;
+  min-width: 0;
 }
 .profile strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: var(--ui-control-size);
   font-weight: var(--weight-semibold);
   display: block;
@@ -642,7 +601,6 @@ button:hover {
 }
 /* The phone keyboard leaves little height below the sidebar's search and
    tabs. Keep that space for its scrollable files and the focused name field. */
-:root[data-keyboard-open] .sidebar > .new-doc,
 :root[data-keyboard-open] .sidebar-bottom {
   display: none;
 }
@@ -3175,9 +3133,6 @@ button:hover {
   .document-canvas {
     padding: 24px 27px 30px;
   }
-  .brand-row {
-    padding-left: 19px;
-  }
   .statusbar {
     padding: 0 14px;
   }
@@ -3197,6 +3152,17 @@ button:hover {
   }
   .sidebar-resize {
     display: none;
+  }
+  .profile {
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .sidebar-actions {
+    margin-inline-end: -6px;
+  }
+  .sidebar-actions .icon-button {
+    width: 44px;
+    height: 44px;
+    margin-block: -2px;
   }
   .sidebar {
     position: absolute;
@@ -3731,15 +3697,46 @@ button:hover {
   color: var(--muted);
 }
 
-/* Timestamps share each document row; navigation stays compact. */
-.date-list .tree-item.file {
-  height: auto;
-  padding: 8px 12px;
-  min-height: 38px;
-  align-items: flex-start;
+/* Every date row has a second line for its age and optional folder. */
+.date-list {
+  --row-height: max(49px, 2.5rem);
 }
-.date-list .tree-item > svg {
-  margin-top: 3px;
+.date-list .tree-item.file:not(.editing) {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "icon title title actions"
+    "icon meta path actions";
+  grid-template-rows: 1.3125rem 1.125rem;
+  align-content: center;
+  gap: 0;
+  padding-left: 8px;
+}
+.date-list .tree-item.file > .doc-name {
+  display: contents;
+}
+.date-list .tree-item.file > svg {
+  grid-area: icon;
+  align-self: start;
+  margin: 3px 6px 0 0;
+}
+.file-tree .doc-label {
+  gap: 3px;
+}
+.date-list .doc-label {
+  grid-area: title;
+}
+.date-list .tree-item.file > .doc-meta {
+  grid-area: meta;
+  margin: 0;
+  padding: 0;
+}
+.date-list .tree-item.file small {
+  grid-area: path;
+}
+.date-list .tree-item.file:has(.doc-time) small::before {
+  content: "·";
+  margin-inline: 5px;
 }
 .file-tree .tree-item > .doc-name {
   flex: 1;
@@ -3760,17 +3757,13 @@ button:hover {
   margin: 0;
   padding: 0;
 }
-.folder-tree .tree-item {
-  height: 38px;
-  gap: 6px;
-}
 /* Use the existing caret gutter. The entire gutter opens the outline,
    while the file icon and name still open the document. */
 .chapter-toggle {
   position: absolute;
   inset-block: 0;
-  width: 30px;
-  padding: 0 0 0 6px;
+  width: 28px;
+  padding: 0 4px 0 12px;
   display: grid;
   place-items: center;
   border-radius: 5px;
@@ -3959,10 +3952,6 @@ button:hover {
   white-space: nowrap;
 }
 
-.date-list .tree-item > .doc-meta {
-  margin-top: 3px;
-}
-
 .doc-label {
   display: flex;
   align-items: baseline;
@@ -4038,38 +4027,26 @@ button:hover {
   flex-shrink: 0;
 }
 
-/* File actions: VS Code's Explorer in Locdoc's quiet sidebar language. */
+/* When actions appear, let the name truncate before its extension. */
 .tree-item .tree-actions {
   position: absolute;
-  right: 3px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 2px;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 1px;
-  overflow: visible;
-  padding-left: 2px;
-  background: var(--row-bg);
-  border-radius: 5px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease;
 }
-.tree-item .tree-actions::before {
-  content: "";
-  position: absolute;
-  right: 100%;
-  top: 0;
-  bottom: 0;
-  width: 16px;
-  background: linear-gradient(to right, transparent, var(--row-bg));
-  pointer-events: none;
+.date-list .tree-actions {
+  grid-area: actions;
+  margin-left: 4px;
 }
-.tree-item:hover .tree-actions,
-.tree-item:focus-visible .tree-actions,
-.tree-item.menu-open .tree-actions {
+.tree-item:is(:hover, :focus-visible, .menu-open) .tree-actions {
+  position: static;
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 0.12s ease;
 }
 .tree-action.icon-button {
   width: 28px;
@@ -4083,77 +4060,22 @@ button:hover {
 .tree-item.active .tree-action.icon-button {
   color: var(--accent);
 }
-/* With a fine pointer, row actions take the timestamp's place, as in mail. */
+/* Folder actions take the timestamp's place on hover. */
 @media (pointer: fine) and (min-width: 761px) {
-  .tree-item:hover > .doc-meta,
-  .tree-item:focus-visible > .doc-meta,
-  .tree-item.menu-open > .doc-meta {
-    visibility: hidden;
+  .folder-tree .tree-item:is(:hover, :focus-visible, .menu-open) > .doc-meta:has(+ .tree-actions) {
+    display: none;
   }
 }
 /* Touch has no hover: the row "more" button is always there, in flow. */
 @media (pointer: coarse), (max-width: 760px) {
   .tree-item .tree-actions {
     position: static;
-    transform: none;
-    margin-left: auto;
-    padding-left: 0;
-    background: none;
     opacity: 1;
     pointer-events: auto;
-  }
-  .tree-item .tree-actions::before {
-    display: none;
-  }
-  .doc-meta + .tree-actions {
-    margin-left: 2px;
   }
   .tree-action.icon-button {
     width: 32px;
     height: 32px;
-  }
-  .date-list .tree-item > .tree-actions {
-    align-self: center;
-    margin-block: -6px;
-  }
-  /* By date puts time and the folder path below the title on touch. */
-  .date-list .tree-item.file:not(.editing) {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "icon title title actions"
-      "icon meta path actions";
-    align-items: center;
-    gap: 0;
-    height: auto;
-    padding-block: 8px;
-  }
-  .date-list .tree-item.file:not(.editing) > .doc-name {
-    display: contents;
-  }
-  .date-list .tree-item.file:not(.editing) > svg {
-    grid-area: icon;
-    align-self: start;
-    margin: 3px 8px 0 0;
-  }
-  .date-list .tree-item.file .doc-label {
-    grid-area: title;
-  }
-  .date-list .tree-item.file > .doc-meta {
-    grid-area: meta;
-    margin: 0;
-    padding: 0;
-  }
-  .date-list .tree-item.file small {
-    grid-area: path;
-  }
-  .date-list .tree-item.file:has(.doc-time) small::before {
-    content: "·";
-    margin-inline: 5px;
-  }
-  .date-list .tree-item.file > .tree-actions {
-    grid-area: actions;
-    margin: 0 -4px 0 4px;
   }
 }
 /* A workspace lists a thousand rows, and laying out all of them held up the
@@ -4164,26 +4086,11 @@ button:hover {
    lay out every row. */
 .tree-chunk {
   display: block;
-  --title-line: calc(var(--ui-body-size) * 1.5);
-  --folder-row: 38px;
-  --file-row: 38px;
-  --path-row: calc(16px + var(--title-line) + var(--ui-caption-size) * 1.5);
-}
-.date-list .tree-chunk {
-  --file-row: max(38px, calc(16px + var(--title-line)));
-}
-@media (pointer: coarse), (max-width: 760px) {
-  .date-list .tree-chunk {
-    --file-row: calc(16px + var(--title-line) + var(--ui-timestamp-size) * 1.5);
-  }
 }
 @supports (content-visibility: auto) {
   .tree-chunk:not(.live) {
     content-visibility: auto;
-    contain-intrinsic-height: calc(
-      var(--folders, 0) * var(--folder-row) + var(--files, 0) *
-        var(--file-row) + var(--paths, 0) * var(--path-row)
-    );
+    contain-intrinsic-height: calc(var(--rows) * var(--row-height));
   }
   /* An open outline changes height as headings load or the document changes. */
   .tree-chunk:has(.tree-chapters) {
@@ -4194,13 +4101,11 @@ button:hover {
   opacity: 0.45;
 }
 .tree-item.drop-target {
-  --row-bg: var(--accent-soft);
   background: var(--accent-soft);
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .tree-item.in-drop-target {
-  --row-bg: color-mix(in srgb, var(--accent-soft) 55%, var(--sidebar));
   background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
 }
 .file-tree-body.drop-root {
@@ -4530,26 +4435,46 @@ button:hover {
     font-size: var(--ui-caption-size);
   }
 }
-/* One quiet readiness line beside the existing local-storage information. */
+/* Keep both statuses on one line when they fit, including in a resized sidebar. */
+.offline-notice {
+  margin-inline: 14px;
+}
 .offline-note {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  background: transparent;
-  border: 0;
+  justify-content: space-between;
+  gap: 6px 20px;
+  min-height: 44px;
+  padding-block: 12px;
   color: var(--muted);
-  font: inherit;
-  font-size: 0.8125rem;
-  text-align: start;
+  font-size: var(--ui-caption-size);
   cursor: pointer;
+}
+.offline-note > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.server-status::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.server-status[data-state="ready"]::before {
+  background: var(--accent);
+}
+.server-status[data-state="unavailable"]::before {
+  background: var(--warning-line);
 }
 .offline-note svg { flex: none; }
 .offline-note:hover { color: var(--text); }
 .offline-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .offline-note { list-style: none; }
 .offline-note::-webkit-details-marker { display: none; }
-.offline-notice-content { max-block-size: 34dvh; overflow: auto; padding: 4px 0 10px 23px; font-size: 0.8125rem; color: var(--muted); }
+.offline-notice-content { max-block-size: 34dvh; overflow: auto; padding: 0 0 12px; font-size: 0.8125rem; color: var(--muted); }
 .offline-notice-content p { margin: 0 0 8px; line-height: 1.5; }
 .offline-problem { padding-block: 8px; border-block-start: 1px solid var(--line); }
 .offline-problem strong { display: block; color: var(--text); overflow-wrap: anywhere; font-weight: 500; }

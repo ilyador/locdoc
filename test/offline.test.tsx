@@ -77,6 +77,42 @@ function document(content = "Original text", epoch = "") {
   return { ydoc, doc, path: `/api/docs/${doc.id}` };
 }
 
+test("server readiness follows live replies across cached reads, stale failures and reconnection", async () => {
+  const fetch = globalThis.fetch;
+  const states: string[] = [];
+  const stop = api.watchServer(() => states.push(api.serverReadiness()));
+  const connected = (value: boolean) => {
+    Object.defineProperty(navigator, "onLine", { value, configurable: true });
+    window.dispatchEvent(new window.Event(value ? "online" : "offline"));
+  };
+  try {
+    await owner();
+    await cache.cacheRead("/api/tree", { entries: [] });
+    assert.deepEqual(await api.api("/api/tree"), { entries: [] });
+    assert.equal(api.serverReadiness(), "unavailable");
+    connected(true);
+    const held = Promise.withResolvers<Response>();
+    globalThis.fetch = () => held.promise;
+    const old = api.onlineApi("/api/tree");
+    globalThis.fetch = async () => new Response(null, { status: 304 });
+    await api.revalidate("/api/tree", {
+      path: "/api/tree",
+      tag: "current",
+      body: { entries: [] },
+    });
+    assert.equal(api.serverReadiness(), "ready");
+    held.resolve(Response.json({ error: "Unavailable" }, { status: 503 }));
+    await assert.rejects(old, /Unavailable/);
+    assert.equal(api.serverReadiness(), "ready");
+    connected(false);
+    assert.deepEqual(states, ["checking", "ready", "unavailable"]);
+  } finally {
+    stop();
+    connected(false);
+    globalThis.fetch = fetch;
+  }
+});
+
 test("the entire cached tree opens documents never visited, without a server", async () => {
   await owner();
   const a = document("First"),

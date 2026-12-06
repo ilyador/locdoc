@@ -1,4 +1,3 @@
-import { parentPath } from "./file-names";
 import type { TreeRow } from "./file-tree";
 import type { SidebarView } from "./workspace";
 
@@ -19,11 +18,6 @@ export type Chunk = {
   // Its rows: rows.slice(start, start + size).
   start: number;
   size: number;
-  // Its rows by the height they have: folders, documents on one line, and
-  // documents with their folder on a line under the name, in By date.
-  folders: number;
-  files: number;
-  paths: number;
   // The held row it holds, if any; a chunk holding one is never skipped.
   holds?: string;
 };
@@ -54,8 +48,8 @@ export function treeChunks(
   // The paths of held rows, beside a new document's field.
   held: (string | null | undefined)[] = [],
 ): Chunk[] {
-  const chunks: (Chunk & { first?: string })[] = [];
-  let chunk: (Chunk & { first?: string }) | undefined;
+  const chunks: (Chunk & { first?: string; entries: number })[] = [];
+  let chunk: (typeof chunks)[number] | undefined;
   rows.forEach((row, index) => {
     const path = row.type === "entry" ? row.entry.path : NEW_ROW;
     if (
@@ -67,9 +61,7 @@ export function treeChunks(
         key: "",
         start: index,
         size: 0,
-        folders: 0,
-        files: 0,
-        paths: 0,
+        entries: 0,
       };
       chunks.push(chunk);
     }
@@ -78,17 +70,13 @@ export function treeChunks(
     if (row.type === "create") return;
     // A field opening at a chunk's top leaves it the chunk it was.
     chunk.first ??= path;
-    if (row.entry.kind === "folder") chunk.folders++;
-    else if (view === "date" && parentPath(path)) chunk.paths++;
-    else chunk.files++;
+    chunk.entries++;
   });
   // A chunk whose rows' heights change is a new element: a browser keeps
   // the height a skipped element last had on screen.
-  return chunks.map(({ first, ...chunk }) => ({
+  return chunks.map(({ first, entries, ...chunk }) => ({
     ...chunk,
-    key: [view, first ?? NEW_ROW, chunk.folders, chunk.files, chunk.paths].join(
-      "\n",
-    ),
+    key: [view, first ?? NEW_ROW, entries].join("\n"),
   }));
 }
 

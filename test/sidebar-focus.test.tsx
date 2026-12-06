@@ -337,7 +337,7 @@ test("Ctrl+K in the editor finds a document, and links the text it selects", asy
 test("a document created from the narrow drawer opens ready for writing", async () => {
   await open("Doc 0.md", { narrow: true });
   openSidebar();
-  fireEvent.click(screen.getAllByRole("button", { name: "New document" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "New document" }));
   const field = screen.getByRole("textbox", { name: "New document name" });
   fireEvent.change(field, { target: { value: "Fresh" } });
   press("Enter", field);

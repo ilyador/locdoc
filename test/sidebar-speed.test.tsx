@@ -418,14 +418,6 @@ test("rows are laid out in a few dozen chunks that stay as they were when a row 
   for (const chunk of chunks) {
     assert.equal(chunk.start, next, "every row is in one chunk, in order");
     assert.ok(chunk.size >= 1 && chunk.size <= LONGEST);
-    const listed = files.slice(chunk.start, chunk.start + chunk.size);
-    assert.equal(chunk.folders, 0);
-    assert.equal(
-      chunk.paths,
-      listed.filter((entry) => entry.path.includes("/")).length,
-      "By date counts the rows with a folder line",
-    );
-    assert.equal(chunk.files + chunk.paths, chunk.size);
     next += chunk.size;
   }
   assert.equal(next, files.length);
@@ -453,17 +445,9 @@ test("rows are laid out in a few dozen chunks that stay as they were when a row 
     (key) => before.get(key) !== now.get(key),
   );
   assert.ok(changed.length <= 2, `${changed.length} chunks changed`);
-  // Folders counts folders apart from documents, and a view's chunks are its own.
+  // Each view uses a different row height.
   const folders = treeChunks(rowsOf(entries, "folders"), "folders");
-  assert.equal(
-    folders.reduce((sum, chunk) => sum + chunk.folders, 0),
-    10,
-  );
-  assert.equal(
-    folders.reduce((sum, chunk) => sum + chunk.paths, 0),
-    0,
-    "Folders shows no folder lines",
-  );
+  assert.equal(folders.reduce((sum, chunk) => sum + chunk.size, 0), entries.length);
   const dateKeys = new Set(chunks.map((chunk) => chunk.key));
   assert.ok(folders.every((chunk) => !dateKeys.has(chunk.key)));
 });
@@ -511,7 +495,7 @@ test("a chunk is a new element when its rows' heights change, and stays the one 
   assert.equal(creating[0].holds, NEW_ROW);
   assert.equal(creating[0].key, chunks[0].key);
   assert.equal(creating[0].size, chunks[0].size + 1);
-  // A document that gains a folder line changes its chunk's height.
+  // A folder path now shares the existing timestamp line.
   const nested = entries.map((entry, index) =>
     index === 1 && !entry.path.includes("/")
       ? { ...entry, path: `Moved/${entry.path}` }
@@ -520,7 +504,7 @@ test("a chunk is a new element when its rows' heights change, and stays the one 
         : entry,
   );
   const moved = treeChunks(rowsOf(nested, "date"), "date");
-  assert.notEqual(moved[0].key, chunks[0].key);
+  assert.equal(moved[0].key, chunks[0].key);
 });
 
 test("the tree keeps every row in the page, in chunks that hold their rows' counts", () => {
@@ -537,12 +521,7 @@ test("the tree keeps every row in the page, in chunks that hold their rows' coun
     const held = [
       ...chunk.querySelectorAll('[role="treeitem"]'),
     ] as HTMLElement[];
-    const paths = held.filter((row) => row.dataset.path!.includes("/")).length;
-    assert.equal(chunk.style.getPropertyValue("--paths"), String(paths));
-    assert.equal(
-      chunk.style.getPropertyValue("--files"),
-      String(held.length - paths),
-    );
+    assert.equal(chunk.style.getPropertyValue("--rows"), String(held.length));
   }
 });
 
@@ -740,54 +719,10 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
       .replace(/\( /g, "(")
       .replace(/ \)/g, ")")
       .trim();
-  // The lines a row shows: its name, the folder under it in By date, and the
-  // time under it in By date on phones, each at the body's line height.
-  const line = value(rule("body"), "line-height");
-  assert.equal(line, "1.5");
-  const name = value(rule(".tree-item"), "font-size");
-  const small = rule(".file-tree .tree-item small");
-  assert.equal(value(small, "line-height"), line);
-  const caption = value(small, "font-size");
-  const time = value(rule(".doc-time"), "font-size");
-  // Rows by date are padded, and rows in Folders have a set height.
-  const dated = rule(".date-list .tree-item.file");
-  assert.equal(value(dated, "padding"), "8px 12px");
-  const least = value(dated, "min-height");
-  const folderRow = value(rule(".folder-tree .tree-item"), "height");
-  const phone = css.slice(
-    css.indexOf(
-      "@media (pointer: coarse), (max-width: 760px) {\n  .tree-item .tree-actions",
-    ),
-  );
-  assert.equal(
-    value(
-      rule("  .date-list .tree-item.file:not(.editing)", phone),
-      "padding-block",
-    ),
-    "8px",
-  );
-  // A chunk adds up the rows it holds by those heights.
-  const chunk = rule(".tree-chunk");
-  assert.equal(value(chunk, "--title-line"), `calc(${name} * ${line})`);
-  assert.equal(value(chunk, "--folder-row"), folderRow);
-  assert.equal(value(chunk, "--file-row"), folderRow);
-  assert.equal(
-    value(chunk, "--path-row"),
-    `calc(16px + var(--title-line) + ${caption} * ${line})`,
-  );
-  assert.equal(
-    value(rule(".date-list .tree-chunk"), "--file-row"),
-    `max(${least}, calc(16px + var(--title-line)))`,
-  );
-  const phones = css.slice(
-    css.indexOf(
-      "@media (pointer: coarse), (max-width: 760px) {\n  .date-list .tree-chunk",
-    ),
-  );
-  assert.equal(
-    value(rule("  .date-list .tree-chunk", phones), "--file-row"),
-    `calc(16px + var(--title-line) + ${time} * ${line})`,
-  );
+  // All rows in a view use the same height as the skipped chunks.
+  assert.equal(value(rule(".tree-item"), "height"), "var(--row-height)");
+  assert.equal(value(rule(".file-tree"), "--row-height"), "max(35px, 1.4rem)");
+  assert.equal(value(rule(".date-list"), "--row-height"), "max(49px, 2.5rem)");
   // Only engines with content-visibility skip chunks, and never one holding
   // a name field, whose height follows its message.
   const start = css.indexOf(
@@ -798,6 +733,6 @@ test("a skipped chunk is held at the height of its rows, from the sizes the rows
   assert.equal(value(skipped, "content-visibility"), "auto");
   assert.equal(
     value(skipped, "contain-intrinsic-height"),
-    "calc(var(--folders, 0) * var(--folder-row) + var(--files, 0) * var(--file-row) + var(--paths, 0) * var(--path-row))",
+    "calc(var(--rows) * var(--row-height))",
   );
 });

@@ -117,7 +117,6 @@ function Sidebar({ view }: { view: "date" | "folders" }) {
         fileActions={files}
         prepare={async () => {}}
       />
-      <button className="new-doc">New document</button>
       <div className="sidebar-bottom">Workspace information</div>
     </aside>
   );
@@ -165,7 +164,6 @@ test("on touch and narrow layouts Folders keeps the title, time and More on one 
   const file = rowStyles("folders", "Notes/Renamed outline for the trip.md");
   assert.equal(file.row.display, "flex");
   assert.equal(file.row.alignItems, "center");
-  assert.equal(file.row.height, "38px");
   assert.equal(file.name.flexGrow, "1");
   assert.equal(file.name.minWidth, "0px");
   assert.equal(file.meta.flexShrink, "0");
@@ -185,17 +183,13 @@ test("the keyboard gives the sidebar's footer space to its scrolling files", () 
   const page = render(<Sidebar view="folders" />);
   const list = page.container.querySelector<HTMLElement>(".file-tree")!;
   const footer = page.container.querySelector<HTMLElement>(".sidebar-bottom")!;
-  const create = page.container.querySelector<HTMLElement>(".new-doc")!;
   assert.notEqual(getComputedStyle(footer).display, "none");
-  assert.notEqual(getComputedStyle(create).display, "none");
   document.documentElement.setAttribute("data-keyboard-open", "");
   assert.equal(getComputedStyle(footer).display, "none");
-  assert.equal(getComputedStyle(create).display, "none");
   assert.equal(getComputedStyle(list).display, "flex");
   assert.equal(getComputedStyle(list).overflowY, "auto");
   document.documentElement.removeAttribute("data-keyboard-open");
   assert.notEqual(getComputedStyle(footer).display, "none", "closing restores the footer");
-  assert.notEqual(getComputedStyle(create).display, "none");
 });
 
 test("the list keeps its scroll offset when an edited document moves to the top of By date", () => {
@@ -213,15 +207,26 @@ test("the list keeps its scroll offset when an edited document moves to the top 
   }
 });
 
-test("desktop rows with a fine pointer keep the time beside the title and reveal actions on hover", () => {
+test("desktop date rows give the title its own line and keep actions available on hover", () => {
   style.textContent = stylesheet;
   for (const view of ["date", "folders"] as const) {
     const file = rowStyles(view, "Notes/Renamed outline for the trip.md");
-    assert.equal(file.row.display, "flex", view);
-    assert.equal(file.name.display, "inline", view);
-    assert.equal(file.meta.marginLeft, "auto", view);
+    if (view === "date") {
+      assert.equal(file.row.display, "grid");
+      assert.equal(file.name.display, "contents");
+      assert.equal(file.meta.gridArea, "meta");
+      assert.equal(file.path!.gridArea, "path");
+    } else {
+      assert.equal(file.row.display, "flex");
+      assert.equal(file.meta.marginLeft, "auto");
+    }
     assert.equal(file.actions.position, "absolute", view);
     assert.equal(file.actions.opacity, "0", view);
+    const row = document.querySelector(".tree-item.file")!;
+    row.classList.add("menu-open");
+    const shown = getComputedStyle(row.querySelector(".tree-actions")!);
+    assert.equal(shown.position, "static", "visible actions have their own space");
+    assert.equal(shown.opacity, "1");
     cleanup();
   }
 });

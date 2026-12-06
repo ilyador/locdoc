@@ -13,7 +13,7 @@ import { OfflineNotice } from "./offline-notice";
 import { SidebarResize } from "./sidebar-resize";
 import { SearchField } from "./search-field";
 import { documentExtension } from "./document-format";
-import { Avatar, IconButton, PathText } from "./ui";
+import { Avatar, IconButton } from "./ui";
 import { sharedToken, type Document, type Entry } from "./model";
 import type { Workspace } from "./workspace";
 
@@ -183,32 +183,13 @@ export function WorkspaceSidebar({
               config.owner && !sharedToken ? onShareFolder : undefined
             }
           />
-          {config.owner && !sharedToken && (
-            <button className="new-doc" onClick={() => onCreate("file")}>
-              <Plus size={16} />
-              New document
-            </button>
-          )}
         </>
       )}
       {note && sharedToken && !config?.folder && (
         <div ref={note} style={{ display: "contents" }} />
       )}
       <div className="sidebar-bottom">
-        <div className="local-note">
-          <span className="status-dot" />
-          <span>
-            {sharedToken
-              ? "Shared from a local workspace"
-              : "Stored on your computer"}
-          </span>
-        </div>
         {config?.offlineScope && <OfflineNotice workspace={workspace} />}
-        {config?.owner && (
-          <span className="root-path" title={config.root}>
-            <PathText path={config.root} separator="/" />
-          </span>
-        )}
         <button className="profile" onClick={onSettings}>
           <Avatar name={name} color="#39795e" />
           <span>

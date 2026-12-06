@@ -100,7 +100,42 @@ function retryDelay(ms: number, signal?: AbortSignal | null) {
   });
 }
 
+// Observe the existing API traffic before any cached fallback. An old request
+// finishing after a newer reply or a network change cannot reverse its status.
+let requestNumber = 0;
+let lastReported = 0;
+let readiness: "checking" | "ready" | "unavailable" = "checking";
+const listeners = new Set<() => void>();
+export function serverReadiness() {
+  return navigator.onLine === false ? "unavailable" : readiness;
+}
+function reportServer(number: number, next: typeof readiness) {
+  if (number < lastReported) return;
+  lastReported = number;
+  if (next === readiness) return;
+  readiness = next;
+  for (const notify of listeners) notify();
+}
+function networkChanged() {
+  lastReported = ++requestNumber;
+  readiness = "checking";
+  for (const notify of listeners) notify();
+}
+export function watchServer(notify: () => void) {
+  listeners.add(notify);
+  // Reset before reconnect listeners start their requests.
+  window.addEventListener("online", networkChanged, true);
+  window.addEventListener("offline", networkChanged, true);
+  return () => {
+    listeners.delete(notify);
+    if (listeners.size) return;
+    window.removeEventListener("online", networkChanged, true);
+    window.removeEventListener("offline", networkChanged, true);
+  };
+}
+
 async function request(path: string, init?: RequestInit) {
+  const number = ++requestNumber;
   const generation = offlineGeneration();
   const session = ownerSession();
   const options: RequestInit = {
@@ -132,15 +167,24 @@ async function request(path: string, init?: RequestInit) {
       } else response = await fetch(path, options);
       stampOffline(response, generation);
     } catch (error) {
-      if (!(error instanceof TypeError) || options.signal?.aborted || !read)
+      if (!(error instanceof TypeError) || options.signal?.aborted) throw error;
+      if (!read || attempt === delays.length) {
+        reportServer(number, "unavailable");
         throw error;
-      if (attempt === delays.length) throw error;
+      }
     }
     if (
       response &&
       (!read || !proxyFailure(response) || attempt === delays.length)
-    )
+    ) {
+      reportServer(
+        number,
+        response.status >= 500 || response.status === 429
+          ? "unavailable"
+          : "ready",
+      );
       return response;
+    }
     // Release an unused response before asking again, including proxy HTML.
     await response?.body?.cancel().catch(() => {});
     await retryDelay(delays[attempt], options.signal);

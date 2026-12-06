@@ -65,7 +65,7 @@ export type TreeRow =
 const MOVE_TYPE = "application/x-locdoc-entry";
 const EXPAND_DELAY = 600;
 const indentOf = (depth: number, folder: boolean) =>
-  12 + depth * 16 + (folder ? 0 : 18);
+  8 + Math.min(depth, 7) * 12 + (folder ? 0 : 16);
 // A name field has no disclosure caret: its glyph sits where row icons sit.
 const fieldIndent = (depth: number) => indentOf(depth, false);
 
@@ -128,7 +128,7 @@ function ChapterRows({
     if (document.activeElement === document.body)
       handlers.current.focusRow(entry.path, false);
   }, [chapters, focused, setFocused, handlers, entry.path]);
-  const indent = indentOf(depth, false) + 22;
+  const indent = indentOf(depth, false) + 20;
   const parent = parentPath(entry.path);
   const levels: number[] = [];
   return (
@@ -254,7 +254,7 @@ const TreeEntry = memo(function TreeEntry({
     !folder && open && !editing ? `${labelId}-chapters` : undefined;
   const detailId = `${labelId}-detail`;
   const parent = parentPath(e.path);
-  const indent = nested ? indentOf(depth, folder) : 12;
+  const indent = indentOf(depth, folder);
   const name = baseName(e.path);
   const path = e.path;
   const ref = useCallback(
@@ -341,7 +341,7 @@ const TreeEntry = memo(function TreeEntry({
                 <button
                   type="button"
                   className="chapter-toggle"
-                  style={{ left: indent - 30 }}
+                  style={{ left: indent - 28 }}
                   tabIndex={-1}
                   aria-label={`${open ? "Hide" : "Show"} headings for ${isolateName(name)}`}
                   aria-expanded={open}
@@ -1110,7 +1110,7 @@ export function FileTree({
           editing && files ? (
             <InlineName
               files={files}
-              indent={nested ? fieldIndent(row.depth) : 12}
+              indent={nested ? fieldIndent(row.depth) : 8}
               prepare={prepare}
             />
           ) : null
@@ -1129,7 +1129,7 @@ export function FileTree({
       >
         <InlineName
           files={files}
-          indent={view === "folders" ? fieldIndent(row.depth) : 12}
+          indent={view === "folders" ? fieldIndent(row.depth) : 8}
           prepare={prepare}
         />
       </li>
@@ -1192,13 +1192,7 @@ export function FileTree({
               key={chunk.key}
               role="none"
               className={chunk.holds ? "tree-chunk live" : "tree-chunk"}
-              style={
-                {
-                  "--folders": chunk.folders,
-                  "--files": chunk.files,
-                  "--paths": chunk.paths,
-                } as CSSProperties
-              }
+              style={{ "--rows": chunk.size } as CSSProperties}
             >
               <ul role="none">
                 {rendered.slice(chunk.start, chunk.start + chunk.size)}

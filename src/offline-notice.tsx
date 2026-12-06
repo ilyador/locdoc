@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CloudCheck, CloudSlash } from "@phosphor-icons/react";
-import { onlineApi } from "./api";
+import { onlineApi, serverReadiness, watchServer } from "./api";
 import {
   offlineBatch,
   offlineDelete,
@@ -28,6 +28,7 @@ type Problem = {
 // A quiet readiness disclosure, with recovery controls only when needed.
 // No optimistic form is discarded merely because its server reply failed.
 export function OfflineNotice({ workspace }: { workspace: Workspace }) {
+  const server = useSyncExternalStore(watchServer, serverReadiness);
   const [open, setOpen] = useState(false);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState("");
@@ -186,22 +187,29 @@ export function OfflineNotice({ workspace }: { workspace: Workspace }) {
       setError((e as Error).message);
     }
   };
-  const attention =
-    workspace.offline.warning ||
-    problems.length ||
-    workspace.offline.problems.length ||
-    /attention|review/.test(workspace.offline.message);
+  const ready =
+    workspace.offline.ready &&
+    !workspace.offline.warning &&
+    !problems.length &&
+    !workspace.offline.problems.length;
   return (
     <details
       className="offline-notice"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="offline-note">
-        {attention ? <CloudSlash size={15} /> : <CloudCheck size={15} />}
         <span>
+          {ready ? <CloudCheck size={15} /> : <CloudSlash size={15} />}
           {workspace.offline.problems.length
             ? "Offline changes need review"
             : workspace.offline.message}
+        </span>
+        <span className="server-status" data-state={server}>
+          {server === "ready"
+            ? "Server ready"
+            : server === "checking"
+              ? "Checking server…"
+              : "Server unavailable"}
         </span>
       </summary>
       <div className="offline-notice-content">
