@@ -27,6 +27,7 @@ final class EditorMedia {
     private var tables: [EditorMark: EditorTablePreview] = [:]
     private var csv = [EditorMark: CSVPreview]()
     private var sorts = [EditorMark: TableSort]()
+    private var restoredSorts: [Int: TableSort]?
     private var boxes: [TaskButton] = []
     private var version = -1
     private var token: String?
@@ -73,7 +74,30 @@ final class EditorMedia {
         }
     }
 
+    // An undo can insert a column before the one being sorted. Follow a
+    // surviving separator character through the replica rather than reusing
+    // the old column number. A removed separator has no surviving span.
+    func preservingTableSorts(_ change: () throws -> Void) rethrows {
+        guard showingTables else { return try change() }
+        let anchors = tables.values.compactMap { table -> (Data, Data, TableSort)? in
+            guard let offset = table.sortedSeparator else { return nil }
+            let source = controls.projection.source(offset, trailing: true)
+            guard let start = try? session.position(source), let end = try? session.position(source + 1, assoc: -1)
+            else { return nil }
+            return (start, end, table.sort)
+        }
+        try change()
+        var restored = [Int: TableSort]()
+        for (start, end, sort) in anchors {
+            guard let from = session.resolve(start), let to = session.resolve(end), to == from + 1 else { continue }
+            restored[controls.projection.visible(from)] = sort
+        }
+        restoredSorts = restored
+        sorts = sorts.filter { $0.key.kind != .table }
+    }
+
     func moved(_ edit: TextEdit) {
+        restoredSorts = nil
         marks.move(edit, editingTableAt: controls.editingTableAt)
         var movedSorts = [EditorMark: TableSort]()
         for (mark, sort) in sorts {
@@ -151,7 +175,8 @@ final class EditorMedia {
             guard
                 table.update(
                     view, mark: mark, style: style, controls: controls,
-                    inline: self.marks.intersecting(mark.range).filter { $0.kind == .link || $0.kind == .image })
+                    inline: self.marks.intersecting(mark.range).filter { $0.kind == .link || $0.kind == .image },
+                    restoring: restoredSorts)
             else {
                 table.removeFromSuperview()
                 continue
@@ -170,7 +195,9 @@ final class EditorMedia {
             leading.maximumLineHeight = leading.minimumLineHeight
             storage.addAttribute(.paragraphStyle, value: leading, range: first)
             tables[mark] = table
+            if table.sort.column != nil { sorts[mark] = table.sort }
         }
+        restoredSorts = nil
         for table in mounted.values { table.removeFromSuperview() }
         for image in marks
         where (image.kind == .image || image.kind == .csv)

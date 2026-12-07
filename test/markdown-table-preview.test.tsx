@@ -1162,3 +1162,91 @@ test("typing between consecutive tables leaves both tables intact", () => {
   assert.equal(view.state.doc.toString(), table + "\n\nHello\n\n" + table);
   assert.equal(view.dom.querySelectorAll(".md-table-preview").length, 2);
 });
+
+function removal(view: EditorView, kind: "row" | "column") {
+  return view.dom.querySelector<HTMLButtonElement>(
+    `button[aria-label="Remove ${kind}"]`,
+  )!;
+}
+
+test("removal controls follow cell focus, highlight the target and protect the header and last column", async () => {
+  const { view } = editor(table);
+  assert.equal(removal(view, "row").hidden, true);
+  view.dom.querySelector<HTMLElement>("th")!.click();
+  assert.equal(removal(view, "row").hidden, false);
+  assert.equal(removal(view, "row").disabled, true);
+  removal(view, "column").focus();
+  assert.equal(view.dom.querySelectorAll(".is-removing").length, 2);
+  removal(view, "column").click();
+  assert.equal(view.dom.querySelectorAll("th").length, 1);
+  assert.equal(removal(view, "column").disabled, true);
+  assert.equal(view.dom.querySelector("td a")?.textContent, "Notes");
+  view.focus();
+  await Promise.resolve();
+  assert.equal(removal(view, "column").hidden, true);
+  assert.equal(undo(view), true);
+  assert.equal(view.state.doc.toString(), table);
+});
+
+test("removing a sorted row targets the edited source row and undoes separately from typing", () => {
+  const { view } = editor(sortable);
+  sortBy(view, 1);
+  view.dom.querySelector<HTMLElement>("tbody td:last-child")!.click();
+  const field = view.dom.querySelector("textarea")!;
+  field.value = "22";
+  field.dispatchEvent(new dom.window.Event("input"));
+  removal(view, "row").click();
+  assert.deepEqual(names(view), ["Zed", "Ben"]);
+  assert.equal(
+    view.state.doc.toString(),
+    sortable.replace("| **Ada** | 2 |\n", ""),
+  );
+  assert.equal(undo(view), true);
+  assert.equal(view.state.doc.toString(), sortable.replace(" 2 |", " 22 |"));
+  assert.equal(undo(view), true);
+  assert.equal(view.state.doc.toString(), sortable);
+});
+
+test("removing an earlier column keeps sorting on the same heading", () => {
+  const { view } = editor(sortable);
+  sortBy(view, 1);
+  view.dom.querySelector<HTMLElement>("tbody td")!.click();
+  removal(view, "column").click();
+  assert.equal(view.dom.querySelector("th[aria-sort]")?.textContent, "Rank");
+  assert.deepEqual(
+    names(view).map((v) => v?.trim()),
+    ["2", "10", ""],
+  );
+  assert.equal(undo(view), true);
+  assert.equal(view.state.doc.toString(), sortable);
+  assert.equal(view.dom.querySelector("th[aria-sort]")?.textContent, "Rank");
+});
+
+test("removing the sorted column clears ordering and revoked controls cannot delete", () => {
+  const { view, access } = editor(sortable);
+  sortBy(view, 0);
+  view.dom.querySelector<HTMLElement>("tbody td")!.click();
+  removal(view, "column").click();
+  assert.equal(view.dom.querySelectorAll("th[aria-sort]").length, 0);
+  const saved = view.state.doc.toString();
+  view.dom.querySelector<HTMLElement>("tbody td")!.click();
+  const stale = removal(view, "row");
+  view.dispatch({ effects: access.reconfigure(EditorState.readOnly.of(true)) });
+  stale.click();
+  assert.equal(view.state.doc.toString(), saved);
+  assert.equal(view.dom.querySelectorAll(".md-table-remove").length, 0);
+});
+
+test("moving directly between active cells hides the previous table's removal controls", async () => {
+  const { view } = editor(table + "\n\n" + table);
+  const tables = view.dom.querySelectorAll<HTMLElement>(".md-table-preview");
+  for (const wrap of tables) wrap.querySelector<HTMLElement>("td")!.click();
+  await Promise.resolve();
+  const visible = (wrap: HTMLElement) =>
+    wrap.querySelectorAll(".md-table-remove:not([hidden])").length;
+  assert.equal(visible(tables[0]), 0);
+  assert.equal(visible(tables[1]), 2);
+  tables[1].querySelector<HTMLButtonElement>(".md-table-remove")!.focus();
+  await Promise.resolve();
+  assert.equal(visible(tables[1]), 2);
+});

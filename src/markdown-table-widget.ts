@@ -1,6 +1,13 @@
-import { MapMode, StateEffect, StateField } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
+import {
+  Facet,
+  MapMode,
+  StateEffect,
+  StateField,
+  type Transaction,
+} from "@codemirror/state";
 import { sortButton, sortedRows, type TableSort } from "./table-sort";
-import { EditorView, WidgetType } from "@codemirror/view";
+import { EditorView, WidgetType, runScopeHandlers } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { textDirection } from "./bidi";
 import { commentParser } from "./comment-syntax";
@@ -11,11 +18,16 @@ import {
   parseMarkdownTable,
   appendTableColumn,
   appendTableRow,
+  removeTableRow,
+  removeTableColumn,
   tableCellChange,
   tableWidthChanges,
 } from "./markdown-table";
 import { setupTableLayout } from "./table-layout";
 import type { Entry } from "./model";
+
+// A removal must undo independently of typing just before or after it.
+export const tableUndoBoundary = Facet.define<() => void>();
 
 // Keep each view's order through scrolling, resizing and edits above a table.
 // The effect never changes the shared document or its undo history.
@@ -27,10 +39,9 @@ export const tableOrders = StateField.define<ReadonlyMap<number, TableSort>>({
       return previous;
     const next = new Map<number, TableSort>();
     for (const [at, sort] of previous) {
-      const mapped = tr.isUserEvent("input.table")
-        ? tr.changes.mapPos(at, -1)
-        : tr.changes.mapPos(at, 1, MapMode.TrackAfter);
-      if (mapped !== null) next.set(mapped, sort);
+      if (!sort) continue;
+      const mapped = mappedOrder(tr, at, sort);
+      if (mapped) next.set(mapped.at, mapped.sort);
     }
     for (const effect of tr.effects)
       if (effect.is(sortTable)) {
@@ -41,6 +52,44 @@ export const tableOrders = StateField.define<ReadonlyMap<number, TableSort>>({
     return next;
   },
 });
+
+// Follow the separator token through column removal, including remote
+// edits and Undo. Resizing replaces dashes but keeps the same column order.
+function mappedOrder(
+  tr: Transaction,
+  at: number,
+  sort: NonNullable<TableSort>,
+) {
+  const mapped = tr.isUserEvent("input.table")
+    ? tr.changes.mapPos(at, -1)
+    : tr.changes.mapPos(at, 1, MapMode.TrackAfter);
+  const unchanged = mapped === null ? null : { at: mapped, sort };
+  const before = tr.startState.doc,
+    after = tr.newDoc;
+  const header = before.lineAt(at);
+  if (header.number === before.lines) return null;
+  const divider = before.line(header.number + 1);
+  if (!tr.changes.touchesRange(divider.from, divider.to)) return unchanged;
+  const line = after.lineAt(tr.changes.mapPos(divider.to, -1));
+  if (line.number < 2) return null;
+  const heading = after.line(line.number - 1);
+  const old = parseMarkdownTable(before.sliceString(at, divider.to), at);
+  const current = parseMarkdownTable(
+    after.sliceString(heading.from, line.to),
+    heading.from,
+  );
+  if (!old || !current) return null;
+  if (old.widths.length === current.widths.length) return unchanged;
+  const token = old.separator[sort.column];
+  if (!token) return null;
+  const pos = tr.changes.mapPos(token.from, 1, MapMode.TrackAfter);
+  const column = current.separator.findIndex((cell) => cell.from === pos);
+  if (column < 0) return null;
+  return {
+    at: heading.from + heading.text.search(/\S/),
+    sort: { ...sort, column },
+  };
+}
 
 export function sourceCell(
   wrap: HTMLElement,
@@ -202,10 +251,15 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
   }
   // Resolve the mapped position at dispatch time. Never apply a delayed input or
   // a drag to another table after a remote edit or permission change.
-  function commit(changes: ReturnType<typeof tableCellChange>) {
+  function commit(
+    changes: ReturnType<typeof tableCellChange>,
+    removal = false,
+  ) {
     const from = start();
     if (from === null || !changes?.length) return;
     const x = scroll.scrollLeft;
+    const boundaries = removal ? view.state.facet(tableUndoBoundary) : [];
+    for (const stop of boundaries) stop();
     writing = true;
     try {
       view.dispatch({
@@ -214,10 +268,12 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
           from: from + c.from,
           to: from + c.to,
         })),
+        annotations: removal ? isolateHistory.of("full") : undefined,
         userEvent: "input.table",
       });
     } finally {
       writing = false;
+      for (const stop of boundaries) stop();
     }
     const current = wrap.isConnected
       ? wrap
@@ -542,6 +598,129 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
       };
       actions.append(button);
     }
+    let selected: { row: number; col: number } | undefined;
+    const message = doc.createElement("span");
+    message.setAttribute("role", "status");
+    function highlight(kind?: "Row" | "Column") {
+      for (const cell of table.querySelectorAll(".is-removing"))
+        cell.classList.remove("is-removing");
+      if (!selected || !kind) return;
+      const { row, col } = selected;
+      const cells =
+        kind === "Row" ? rows[row].cells : rows.map((r) => r.cells[col]);
+      for (const cell of cells) cell.classList.add("is-removing");
+    }
+    const remove = (kind: "Row" | "Column") => {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "md-table-remove";
+      button.textContent = "− " + kind;
+      button.setAttribute("aria-label", "Remove " + kind.toLowerCase());
+      button.hidden = true;
+      button.onpointerenter = button.onfocus = () => {
+        if (!button.disabled) highlight(kind);
+      };
+      button.onpointerleave =
+        button.onpointercancel =
+        button.onblur =
+          () => highlight();
+      // Keep the field and the pressed target in place through click. Blur
+      // can reorder a sorted row or shrink the table when an editor closes.
+      button.onpointerdown = (event) => {
+        if (!button.disabled && event.button === 0) {
+          event.preventDefault();
+          highlight(kind);
+        }
+      };
+      button.onmousedown = (event) => event.preventDefault();
+      button.onclick = () => {
+        if (!selected || button.disabled || start() === null) return;
+        const { row, col } = selected;
+        const byRow = kind === "Row";
+        const changes = byRow
+          ? removeTableRow(source, row)
+          : removeTableColumn(source, col);
+        if (!changes?.length) {
+          message.textContent =
+            "This " + kind.toLowerCase() + " cannot be removed safely.";
+          highlight();
+          return;
+        }
+        active?.input.blur();
+        const neighbor = byRow
+          ? (order[position[row] + 1] ?? order[position[row] - 1])
+          : row;
+        const next = commit(changes, true);
+        if (next)
+          sourceCell(
+            next,
+            byRow && neighbor > row ? neighbor - 1 : neighbor,
+            byRow ? col : Math.min(col, data.widths.length - 2),
+          )?.focus({ preventScroll: true });
+      };
+      actions.append(button);
+      return button;
+    };
+    const removeRow = remove("Row"),
+      removeColumn = remove("Column");
+    function select(cell?: HTMLTableCellElement) {
+      highlight();
+      message.textContent = "";
+      selected = cell
+        ? {
+            row: rows.indexOf(cell.parentElement as HTMLTableRowElement),
+            col: cell.cellIndex,
+          }
+        : undefined;
+      removeRow.hidden = removeColumn.hidden = !selected;
+      removeRow.disabled = !selected?.row;
+      removeColumn.disabled = data.widths.length === 1;
+      removeRow.title = removeRow.disabled
+        ? "Keep the heading row"
+        : "Remove selected row";
+      removeColumn.title = removeColumn.disabled
+        ? "Keep at least one column"
+        : "Remove selected column";
+      view.requestMeasure();
+    }
+    wrap.addEventListener("focusin", (event) => {
+      const target = event.target as Element;
+      if (actions.contains(target)) return;
+      select(
+        target.matches("td,th,textarea")
+          ? (target.closest<HTMLTableCellElement>("td,th") ?? undefined)
+          : undefined,
+      );
+    });
+    // The field replaces itself on blur, before focusout can bubble.
+    // Capture the departure while it still belongs to this table.
+    wrap.addEventListener(
+      "blur",
+      (event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          wrap.contains(event.relatedTarget)
+        )
+          return;
+        queueMicrotask(() => {
+          if (selected && wrap.isConnected && !wrap.contains(doc.activeElement))
+            select();
+        });
+      },
+      true,
+    );
+    wrap.addEventListener("keydown", (event) => {
+      if (
+        event.target !== active?.input &&
+        (event.ctrlKey || event.metaKey) &&
+        /^[zy]$/i.test(event.key) &&
+        runScopeHandlers(view, event, "editor")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    });
+    actions.append(message);
     wrap.append(actions);
   }
   const dispose = setupTableLayout(

@@ -33,6 +33,7 @@ import {
   toggleTaskList,
   wrapSelection,
 } from "./editor-commands";
+import { tableUndoBoundary } from "./markdown-table-widget";
 import { userEngagement } from "./editor-engagement";
 import { documentSelection } from "./editor-selection";
 import { documentPathPaste, fileDropEvents, linkEvents } from "./editor-events";
@@ -302,6 +303,7 @@ export const MarkdownEditor = forwardRef<
             documentPreview(id, token, path, previewEntries),
             explainMedia.of(!!owner),
           ]),
+          tableUndoBoundary.of(() => undo.stopCapturing()),
           yCollab(text, provider.awareness, { undoManager: undo }),
           keymap.of([
             {

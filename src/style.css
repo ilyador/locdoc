@@ -2196,6 +2196,37 @@ button:hover {
 .md-table-actions button:focus-visible {
   outline-offset: -2px;
 }
+/* Keep the controls outside the scrolling grid. Even a one-column table
+   gets room for a pair of buttons, centered under its narrow footprint. */
+.md-table-preview:not(.md-csv) > .md-table-actions {
+  --action-pair: min(11.5rem, var(--table-space, 100%));
+  container: table-actions / inline-size;
+  min-inline-size: var(--action-pair);
+  margin-inline: min(0px, calc((100% - var(--action-pair)) / 2));
+}
+@container table-actions (width < 22rem) {
+  .md-table-preview .md-table-actions button {
+    inline-size: calc((100% - 6px) / 2);
+    padding-inline: 4px;
+  }
+}
+.md-table-actions [role="status"]:empty {
+  position: absolute;
+}
+.md-table-actions .md-table-remove {
+  color: color-mix(in srgb, var(--syntax-delete) 78%, var(--text));
+  background: color-mix(in srgb, var(--syntax-delete) 8%, var(--surface));
+}
+.md-table-actions .md-table-remove:disabled {
+  cursor: default;
+  color: var(--muted);
+  background: var(--subtle);
+  opacity: 0.6;
+}
+.md-table-actions .md-table-remove:enabled:is(:hover, :focus-visible, :active) {
+  background: color-mix(in srgb, var(--syntax-delete) 16%, var(--surface));
+  outline-color: var(--syntax-delete);
+}
 .md-table-preview table {
   border-collapse: collapse;
   table-layout: fixed;
@@ -2339,7 +2370,7 @@ th[aria-sort="descending"] .md-table-sort::after {
 .md-table-input:focus {
   outline: none;
 }
-.md-table-preview :is(th, td):has(.md-table-input:focus) {
+.md-table-preview :is(th, td):not(.is-removing):has(.md-table-input:focus) {
   box-shadow: inset 0 -2px var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
 }
@@ -2352,6 +2383,11 @@ th[aria-sort="descending"] .md-table-sort::after {
 .md-table-preview :is(th, td):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
+}
+.md-table-preview :is(th, td).is-removing {
+  background: color-mix(in srgb, var(--syntax-delete) 12%, var(--surface));
+  outline: 1px solid var(--syntax-delete);
+  outline-offset: -1px;
 }
 .md-table-resize {
   position: absolute;

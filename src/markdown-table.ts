@@ -284,6 +284,62 @@ export function appendTableColumn(source: string) {
   return protectRecords(source, changes);
 }
 
+// Remove the preceding line break with the body row. The header, separator
+// and any conversation following the last row keep their original items.
+export function removeTableRow(source: string, row: number) {
+  const data = parseMarkdownTable(source);
+  if (!data || !Number.isInteger(row) || row < 1 || row >= data.rows.length)
+    return null;
+  const lines = source.split("\n", row + 2);
+  const to = lines.join("\n").length;
+  return protectRecords(source, [
+    { from: to - lines[row + 1].length - 1, to, insert: "" },
+  ]);
+}
+
+export function removeTableColumn(source: string, column: number) {
+  const data = parseMarkdownTable(source);
+  if (
+    !data ||
+    data.widths.length === 1 ||
+    !Number.isInteger(column) ||
+    !data.separator[column]
+  )
+    return null;
+  const changes: Edit[] = [];
+  let start = 0;
+  for (const line of source.split("\n", data.rows.length + 1)) {
+    // Include surplus source cells and skip virtual ones. Neither should
+    // shift into a visible column when the header gets shorter.
+    const row = cells(line, 0);
+    const cell = row[column];
+    if (cell) {
+      const from = line.slice(0, cell.from).trimEnd().length;
+      let to = line.length - line.slice(cell.to).trimStart().length;
+      let insert = "";
+      if (row.length === 1) {
+        // A ragged body row loses its only actual cell. Keep an explicit
+        // empty cell so the line cannot end the table.
+        insert = (from ? "" : "|") + "  " + (to < line.length ? "" : "|");
+      } else if (from && to < line.length) {
+        // Drop one adjacent separator only when both exist. An exposed
+        // edge keeps its pipe, even when a two-column table becomes one.
+        to++;
+      }
+      // Frame the remaining cell when narrowing to one column. In
+      // particular Lezer needs a pipe *after* the sole separator token.
+      const single = data.widths.length === 2 && row.length === 2;
+      if (single && column === 1 && !line.trimStart().startsWith("|"))
+        changes.push(insertion(start + row[0].from, "| "));
+      changes.push({ from: start + from, to: start + to, insert });
+      if (single && column === 0 && !line.slice(row[1].to).includes("|"))
+        changes.push(insertion(start + row[1].to, " |"));
+    }
+    start += line.length + 1;
+  }
+  return protectRecords(source, changes);
+}
+
 // Change only the separator tokens, preserving alignment, spaces, escaped
 // content and every body-cell offset outside this one Markdown line.
 export function tableWidthChanges(source: string, widths: number[]) {

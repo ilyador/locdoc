@@ -898,6 +898,156 @@
             XCTAssertEqual(try grid().widths(page: 100, unit: 4), [72, 72, 72])
         }
 
+        func testRemovingRowsAndColumnsPreservesMarkdownAndUndo() throws {
+            let record = "[[comment(A): Keep this]]"
+            let wide = String(repeating: "-", count: 42)
+            let original = "Name | Note\n:--- | \(wide):\nPear\nMango | a\\|b | spare\nApple | Fresh" + record
+            func remove(row: Int? = nil, column: Int = 0) throws -> String {
+                let map = try EditorProjection.parse(original, plain: false)
+                let text = map.display(original) as NSString
+                let grid = try XCTUnwrap(EditorGrid(text, range: NSRange(location: 0, length: text.length)))
+                XCTAssertTrue(grid.removeRow(0).isEmpty)
+                let edits = row.map(grid.removeRow) ?? grid.removeColumn(column)
+                let command = try XCTUnwrap(grid.command(edits, map: map, selection: NSRange(), removing: true))
+                let next = try XCTUnwrap(map.validated(command.changes, in: original, plain: false))
+                XCTAssertEqual(next.records.count, 1)
+                let replica = try Replica()
+                _ = try replica.edit(TextEdit(range: NSRange(), text: original))
+                replica.stopCapturing()
+                _ = try replica.edit(command.changes)
+                let result = try replica.text()
+                XCTAssertTrue(result.hasSuffix(record))
+                let visible = next.display(result)
+                let mark = try XCTUnwrap(EditorMark.parse(visible).first { $0.kind == .table })
+                XCTAssertEqual(NSMaxRange(mark.range), visible.utf16.count)
+                let smaller = try XCTUnwrap(EditorGrid(visible as NSString, range: mark.range))
+                if row == nil { XCTAssertTrue(smaller.removeColumn(0).isEmpty) }
+                _ = try replica.navigate(redo: false, plain: false, both: false)
+                XCTAssertEqual(try replica.text(), original)
+                return visible
+            }
+            XCTAssertEqual(try remove(), "| Note |\n| \(wide): |\n|  |\n| a\\|b | spare\n| Fresh |")
+            XCTAssertEqual(try remove(column: 1), "| Name |\n| :--- |\nPear\nMango | spare\n| Apple |")
+            XCTAssertTrue(try remove(row: 3).hasSuffix("Mango | a\\|b | spare"))
+        }
+
+        @MainActor
+        func testUndoRestoresTypedRowSeparatelyAndTracksSortedSeparator() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Undo.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let original = "Name | Qty\n--- | ---\nPear | 10\nApple | 2"
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: original)))
+            let surface = EditorSurface(
+                session: session, controls: EditorControls(), api: api, directory: directory,
+                style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 490)
+            view.layoutIfNeeded()
+            coordinator.invalidate()
+            func table() throws -> EditorTablePreview {
+                try XCTUnwrap(view.subviews.compactMap { $0 as? EditorTablePreview }.first)
+            }
+            func tap(_ label: String) throws {
+                let buttons = try table().subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+                let button = try XCTUnwrap(buttons.first { $0.accessibilityLabel == label })
+                button.sendActions(for: .touchUpInside)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            try tap("Sort Qty ascending")
+            try tap("Row 2, column 1, Apple")
+            let field = try XCTUnwrap(table().subviews.compactMap { $0 as? UITextView }.first)
+            field.text = "Apricot"
+            try table().textViewDidChange(field)
+            try tap("Remove row")
+            XCTAssertFalse(session.text.contains("Apricot"))
+            try await Task.sleep(for: .milliseconds(180))
+            coordinator.history(redo: false)
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertTrue(session.text.contains("Apricot"))
+            XCTAssertEqual(try table().sort.column, 1)
+            try tap("Row 1, column 1, Name")
+            try tap("Remove column")
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(try table().sort.column, 0)
+            coordinator.history(redo: false)
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(try table().sort.column, 1)
+            XCTAssertTrue(session.text.contains("Apricot"))
+            coordinator.history(redo: true)
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(try table().sort.column, 0)
+            XCTAssertFalse(session.text.contains("Apricot"))
+        }
+
+        @MainActor
+        func testRemovalTargetsSelectedSourceCellAfterSortAndBlur() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 280, height: 420)
+            view.text = "| Name | Qty |\n| --- | --- |\n| Pear | 10 |\n| Apple | 2 |"
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render() throws {
+                let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark, style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"),
+                        controls: controls, inline: []))
+                table.layoutIfNeeded()
+            }
+            func button(_ name: String) throws -> UIButton {
+                try XCTUnwrap(
+                    table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
+                        $0.accessibilityLabel == name
+                    })
+            }
+            try render()
+            XCTAssertTrue(try button("Remove row").isHidden)
+            try button("Sort Qty ascending").sendActions(for: .touchUpInside)
+            let selected = try button("Row 2, column 1, Apple")
+            selected.sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            table.textViewDidEndEditing(field)
+            let remove = try button("Remove row")
+            XCTAssertFalse(remove.isHidden)
+            XCTAssertLessThanOrEqual(try button("Remove column").frame.maxX, table.bounds.maxX)
+            let normal = selected.backgroundColor
+            remove.sendActions(for: .touchDown)
+            XCTAssertNotEqual(selected.backgroundColor, normal)
+            XCTAssertEqual(try button("Row 2, column 2, 2").backgroundColor, selected.backgroundColor)
+            remove.sendActions(for: .touchCancel)
+            XCTAssertEqual(selected.backgroundColor, normal)
+            remove.sendActions(for: .touchUpInside)
+            XCTAssertFalse(view.text.contains("Apple"))
+            XCTAssertTrue(view.text.contains("Pear"))
+            try render()
+            try button("Row 1, column 1, Name").sendActions(for: .touchUpInside)
+            XCTAssertFalse(try button("Remove row").isEnabled)
+            try button("Remove column").sendActions(for: .touchUpInside)
+            try render()
+            XCTAssertEqual(table.sort.column, 0)
+            try button("Row 2, column 1, 10").sendActions(for: .touchUpInside)
+            XCTAssertFalse(try button("Remove column").isEnabled)
+            let before = view.text
+            view.isEditable = false
+            try button("Remove row").sendActions(for: .touchUpInside)
+            XCTAssertEqual(view.text, before)
+            try render()
+            XCTAssertFalse(table.subviews.flatMap(\.subviews).contains { $0.accessibilityLabel == "Remove row" })
+        }
+
         func testTableEditsRetainTrailingConversation() throws {
             let record = "[[comment(A): Keep this]]"
             let source = "| Name |\n| --- |\n| fruit |" + record

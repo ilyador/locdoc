@@ -214,7 +214,7 @@
                 "   2",
                 " |"
               ],
-              "meaning": "Edit cells in place. Use a header arrow to sort up, down or back to file order. Drag a divider to resize. Two separator dashes store one character width. Add rows or columns below."
+              "meaning": "Edit cells in place. Use a header arrow to sort up, down or back to file order. Drag a divider to resize. Two separator dashes store one character width. Select a cell to add or remove rows and columns below."
             },
             {
               "source": [

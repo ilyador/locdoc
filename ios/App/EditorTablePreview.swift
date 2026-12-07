@@ -7,6 +7,7 @@ struct EditorGrid {
         let text: String
         let offset: Int
         let length: Int
+        fileprivate let field: NSRange
     }
     let rows: [[Cell]]
     let separators: [Cell]
@@ -68,7 +69,7 @@ struct EditorGrid {
                 cells.append(
                     Cell(
                         text: text.replacingOccurrences(of: "\\|", with: "|"),
-                        offset: from + leading, length: text.utf16.count))
+                        offset: from + leading, length: text.utf16.count, field: span))
             }
             lines.append(Line(start: start, end: end, left: left, right: right, cells: cells))
             start = NSMaxRange(line)
@@ -108,6 +109,40 @@ struct EditorGrid {
         return lines.indices.reversed().map { lines[$0].insert(separators.count, $0 == 1 ? divider : "") }
     }
 
+    func removeRow(_ row: Int) -> [TextEdit] {
+        guard row > 0, rows.indices.contains(row) else { return [] }
+        let start = lines[row].end
+        return [TextEdit(range: NSRange(location: start, length: lines[row + 1].end - start), text: "")]
+    }
+
+    func removeColumn(_ column: Int) -> [TextEdit] {
+        guard separators.count > 1, separators.indices.contains(column) else { return [] }
+        var edits = [TextEdit]()
+        for line in lines.reversed() where line.cells.indices.contains(column) {
+            var field = line.cells[column].field
+            if line.cells.count == 1 {
+                // A short row still needs a visible empty cell to stay a row.
+                let empty = (line.left ? "" : "|") + "  " + (line.right ? "" : "|")
+                edits.append(TextEdit(range: field, text: empty))
+                continue
+            }
+            // Frame a single survivor on both sides for other Markdown readers.
+            let single = separators.count == 2 && line.cells.count == 2
+            if single && column == 0 && !line.right {
+                let last = line.cells[1]
+                edits.append(TextEdit(range: NSRange(location: last.offset + last.length, length: 0), text: " |"))
+            }
+            // Keep an exposed outer pipe. Remove the following delimiter only
+            // when there is also one before the field.
+            if field.location > line.start && NSMaxRange(field) < line.end { field.length += 1 }
+            edits.append(TextEdit(range: field, text: ""))
+            if single && column == 1 && !line.left {
+                edits.append(TextEdit(range: NSRange(location: line.cells[0].offset, length: 0), text: "| "))
+            }
+        }
+        return edits
+    }
+
     func edit(row: Int, column: Int, value: String, source: NSString) -> [TextEdit] {
         let line = lines[row == 0 ? 0 : row + 1]
         let text = value.components(separatedBy: .newlines).joined(separator: " ")
@@ -143,12 +178,28 @@ struct EditorGrid {
         return changes
     }
 
-    func command(_ edits: [TextEdit], map: EditorProjection, selection: NSRange) -> EditorCommand? {
+    func command(_ edits: [TextEdit], map: EditorProjection, selection: NSRange, removing: Bool = false)
+        -> EditorCommand?
+    {
         var changes = [TextEdit]()
         var next = selection
         for edit in edits {
             var source = map.source(edit.range)
-            guard source.length == edit.range.length else { return nil }
+            if removing && source.length != edit.range.length {
+                // Delete only visible runs. Leave conversation items in the
+                // replica, where the normal command validation also checks
+                // that their new placement still parses as a conversation.
+                var end = NSMaxRange(edit.range)
+                for (offset, _) in map.markers(in: edit.range).reversed()
+                where offset > edit.range.location && offset < end {
+                    let run = map.source(NSRange(location: offset, length: end - offset))
+                    changes.append(TextEdit(range: run, text: ""))
+                    end = offset
+                }
+                source = map.source(NSRange(location: edit.range.location, length: end - edit.range.location))
+            } else if source.length != edit.range.length {
+                return nil
+            }
             // Append before any hidden conversation following this table.
             if edit.range.length == 0 && edit.range.location != lines[0].start {
                 source.location = map.source(edit.range.location, trailing: false)
@@ -314,6 +365,17 @@ struct TableSort: Equatable, Sendable {
             column = nil
             descending = false
         }
+    }
+
+    func moved(to index: Int) -> TableSort {
+        var copy = self
+        copy.column = index
+        return copy
+    }
+
+    mutating func removedColumn(_ index: Int) {
+        guard let column else { return }
+        if column == index { self = TableSort() } else if column > index { self.column = column - 1 }
     }
 
     func order(count: Int, cancellable: Bool = false, value: (Int, Int) -> String) -> [Int] {
@@ -562,10 +624,24 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private var cells = [[(UIButton, UILabel)]]()
     private var handles = [ColumnHandle]()
     private let drag = ColumnDrag()
+    private enum Action: Int, CaseIterable {
+        case addRow, removeRow, addColumn, removeColumn
+
+        var column: Bool { self == .addColumn || self == .removeColumn }
+        var removes: Bool { self == .removeRow || self == .removeColumn }
+        var title: String { column ? "Column" : "Row" }
+        var width: CGFloat { column ? 82 : 64 }
+    }
     private var actions = [UIButton]()
+    private var selected: (row: Int, column: Int)?
+    private var pressed: Action?
     private var sortButtons = [TableSortButton]()
     var sort = TableSort()
     var onSort: ((TableSort) -> Void)?
+    var sortedSeparator: Int? {
+        guard let grid, let column = sort.column, grid.separators.indices.contains(column) else { return nil }
+        return grid.separators[column].offset
+    }
     private var order = [Int]()
     private(set) var slots = [EditorMark: UIView]()
     private var original = ""
@@ -613,12 +689,12 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     // layout and collaboration updates. Never reapply a stale field to a peer edit.
     func update(
         _ view: UITextView, mark: EditorMark, style: EditorStyle, controls: EditorControls,
-        inline: [EditorMark]
+        inline: [EditorMark], restoring: [Int: TableSort]? = nil
     ) -> Bool {
         let source = view.textStorage.mutableString
         guard NSMaxRange(mark.range) <= source.length else { return false }
         let text = source.substring(with: mark.range)
-        if let rendered, rendered.range == mark.range, rendered.width == view.bounds.width,
+        if restoring == nil, let rendered, rendered.range == mark.range, rendered.width == view.bounds.width,
             rendered.style == style, rendered.editable == view.isEditable, rendered.marks == inline,
             rendered.text.utf8.elementsEqual(text.utf8)
         {
@@ -631,8 +707,18 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         {
             drag.cancel()
         }
+        if !view.isEditable || !original.utf8.elementsEqual(text.utf8) { clearSelection() }
         drag.install(self, editor: view)
         guard let grid = EditorGrid(source, range: mark.range) else { return false }
+        if let restoring {
+            sort = TableSort()
+            for (index, separator) in grid.separators.enumerated() {
+                if let previous = restoring[separator.offset] {
+                    sort = previous.moved(to: index)
+                    break
+                }
+            }
+        }
         rendered = (text, mark.range, view.bounds.width, style, view.isEditable, inline)
         editor = view
         self.controls = controls
@@ -647,7 +733,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         widths = grid.widths(page: page, unit: unit)
         rebuilding = true
         defer { rebuilding = false }
-        if active == nil || order.count != grid.rows.count { order = orderedRows(grid) }
+        if restoring != nil || active == nil || order.count != grid.rows.count { order = orderedRows(grid) }
         large = grid.rows.count * widths.count > 1200
         var offset = contentOffset
         if let pending, large {
@@ -685,12 +771,14 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         _ rows: [[EditorGrid.Cell]], separators: [EditorGrid.Cell], style: EditorStyle,
         inline: [EditorMark], editable: Bool
     ) {
-        canvas.subviews.forEach { $0.removeFromSuperview() }
+        // Keep the pressed button mounted if a keyboard blur reorders a
+        // sorted table or a syntax scan finishes before touch-up.
+        if !editable { actions.removeAll() }
+        for item in canvas.subviews where !actions.contains(where: { $0 === item }) { item.removeFromSuperview() }
         if canvas.superview == nil { addSubview(canvas) }
         cells.removeAll()
         handles.removeAll()
         sortButtons.removeAll()
-        actions.removeAll()
         slots.removeAll()
         for visual in rowWindow {
             let rowIndex = order[visual]
@@ -756,20 +844,94 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 handles.append(handle)
                 canvas.addSubview(handle)
             }
-            for name in ["Row", "Column"] {
-                var config = UIButton.Configuration.plain()
-                config.image = UIImage(systemName: "plus")
-                config.preferredSymbolConfigurationForImage = .init(pointSize: 13, weight: .medium)
-                config.imagePadding = 5
-                config.title = name
-                config.baseForegroundColor = UIColor(LD.accent)
-                let button = UIButton(configuration: config)
-                button.accessibilityLabel = "Add " + name.lowercased()
-                button.addAction(
-                    UIAction { [weak self] _ in self?.append(column: name == "Column") }, for: .touchUpInside)
-                actions.append(button)
-                canvas.addSubview(button)
+            if actions.isEmpty { installActions() }
+            showSelection()
+        }
+    }
+
+    private func installActions() {
+        for action in Action.allCases {
+            var config = UIButton.Configuration.plain()
+            config.image = UIImage(systemName: action.removes ? "minus" : "plus")
+            config.preferredSymbolConfigurationForImage = .init(pointSize: 12, weight: .semibold)
+            config.contentInsets = .init(top: 0, leading: 3, bottom: 0, trailing: 3)
+            config.imagePadding = 4
+            config.title = action.title
+            config.titleTextAttributesTransformer = .init { attributes in
+                var next = attributes
+                next.font = .systemFont(ofSize: 14, weight: .medium)
+                return next
             }
+            config.baseForegroundColor = UIColor(action.removes ? LD.secondary : LD.accent)
+            let button = UIButton(configuration: config)
+            button.accessibilityLabel = (action.removes ? "Remove " : "Add ") + action.title.lowercased()
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            if action.removes {
+                button.addAction(
+                    UIAction { [weak self] _ in
+                        self?.pressed = action
+                        self?.showSelection()
+                    }, for: [.touchDown, .touchDragEnter])
+                button.addAction(
+                    UIAction { [weak self] _ in
+                        self?.pressed = nil
+                        self?.showSelection()
+                    }, for: [.touchCancel, .touchDragExit, .touchUpOutside])
+            }
+            button.addAction(
+                UIAction { [weak self] _ in
+                    guard let self else { return }
+                    pressed = nil
+                    if action.removes { remove(column: action.column) } else { append(column: action.column) }
+                }, for: .touchUpInside)
+            actions.append(button)
+            canvas.addSubview(button)
+        }
+    }
+
+    func clearSelection() {
+        guard selected != nil || pressed != nil else { return }
+        selected = nil
+        pressed = nil
+        showSelection()
+    }
+
+    private func showSelection() {
+        guard actions.count == Action.allCases.count else { return }
+        for action in Action.allCases where action.removes {
+            let control = actions[action.rawValue]
+            control.isHidden = selected == nil
+            control.isEnabled = selected.map { action.column ? widths.count > 1 : $0.row > 0 } ?? false
+        }
+        guard !widths.isEmpty else { return }
+        for (cell, _) in cells.joined() {
+            let row = cell.tag / widths.count
+            let column = cell.tag % widths.count
+            let chosen = selected?.row == row && selected?.column == column
+            let removing =
+                pressed == .removeRow && selected?.row == row
+                || pressed == .removeColumn && selected?.column == column
+            cell.backgroundColor =
+                removing
+                ? UIColor.systemRed.withAlphaComponent(0.15)
+                : UIColor(row == 0 ? LD.subtle : LD.surface)
+            cell.layer.borderWidth = chosen ? 1 : 0.5
+            let border = removing ? UIColor.systemRed : UIColor(chosen ? LD.accent : LD.line)
+            cell.layer.borderColor = border.resolvedColor(with: traitCollection).cgColor
+        }
+        layoutActions()
+    }
+
+    private func layoutActions() {
+        guard actions.count == Action.allCases.count else { return }
+        let available = min(canvas.bounds.width, bounds.width)
+        let scale = min(1, available / Action.allCases.reduce(0) { $0 + $1.width })
+        var x = bounds.minX
+        for action in Action.allCases {
+            let button = actions[action.rawValue]
+            guard !button.isHidden else { continue }
+            button.frame = CGRect(x: x, y: canvas.bounds.height - 44, width: action.width * scale, height: 44)
+            x += button.bounds.width
         }
     }
 
@@ -921,13 +1083,14 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             y += height
         }
         if large { y = CGFloat(grid?.rows.count ?? 0) * rowHeight }
-        var actionX = bounds.minX
-        for button in actions {
-            button.frame = CGRect(x: actionX, y: y, width: button.sizeThatFits(.zero).width, height: 44)
-            actionX += button.frame.width
+        var width = total
+        if !actions.isEmpty, let editor {
+            let page = editor.bounds.width - editor.textContainerInset.left - editor.textContainerInset.right
+            width = max(total, min(page, Action.allCases.reduce(0) { $0 + $1.width }))
+            y += 44
         }
-        if !actions.isEmpty { y += 44 }
-        canvas.frame = CGRect(x: 0, y: 0, width: total, height: y)
+        canvas.frame = CGRect(x: 0, y: 0, width: width, height: y)
+        layoutActions()
         contentSize = canvas.bounds.size
         return y
     }
@@ -956,11 +1119,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 rebuilding = false
             }
         }
-        var x = bounds.minX
-        for button in actions {
-            button.frame.origin.x = x
-            x += button.bounds.width
-        }
+        layoutActions()
     }
 
     private var current: UITextView? {
@@ -1136,7 +1295,12 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         field.smartQuotesType = .no
         field.smartDashesType = .no
         field.delegate = self
+        for case let other as EditorTablePreview in editor?.subviews ?? [] where other !== self {
+            other.clearSelection()
+        }
         active = position
+        selected = position
+        showSelection()
         self.field = field
         addSubview(field)
         place(field, over: sender)
@@ -1185,6 +1349,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         field = nil
         old?.resignFirstResponder()
         old?.removeFromSuperview()
+        showSelection()
         // An edited sort key must not move the field out from under the
         // keyboard. Reapply the order once editing actually leaves the grid.
         if old != nil && sort.column != nil {
@@ -1243,6 +1408,26 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         syncSelection()
     }
 
+    private func remove(column: Bool) {
+        defer { showSelection() }
+        guard current != nil, let selected, field?.markedTextRange == nil else { return }
+        finish()
+        guard let grid else { return }
+        let edits = column ? grid.removeColumn(selected.column) : grid.removeRow(selected.row)
+        guard !edits.isEmpty, apply(edits, removing: true) else { return }
+        if column {
+            sort.removedColumn(selected.column)
+            onSort?(sort)
+            pending = (selected.row, min(selected.column, grid.separators.count - 2))
+        } else if let visual = order.firstIndex(of: selected.row), visual > 0 {
+            // Keep the caret in a visible neighbor, even when displayed rows
+            // have a different order from their source positions.
+            let neighbor = order[visual + 1 < order.count ? visual + 1 : visual - 1]
+            pending = (neighbor > selected.row ? neighbor - 1 : neighbor, selected.column)
+        }
+        clearSelection()
+    }
+
     private func append(column: Bool) {
         finish()
         guard let grid, apply(column ? grid.addColumn() : grid.addRow()) else { return }
@@ -1251,9 +1436,10 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
 
     // Read the accepted text back before the next keyboard event. A refused
     // command or a changed projection must never advance a stale cell offset.
-    private func apply(_ edits: [TextEdit]) -> Bool {
+    private func apply(_ edits: [TextEdit], removing: Bool = false) -> Bool {
         guard let editor = current, let controls, let grid,
-            let command = grid.command(edits, map: controls.projection, selection: editor.selectedRange)
+            let command = grid.command(
+                edits, map: controls.projection, selection: editor.selectedRange, removing: removing)
         else { return false }
         let expected = NSMutableString(string: original)
         for edit in edits {

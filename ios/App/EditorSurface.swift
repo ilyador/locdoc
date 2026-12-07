@@ -463,7 +463,16 @@ struct EditorSurface: UIViewRepresentable {
         func history(redo: Bool) {
             guard redo ? canRedo : canUndo else { return }
             do {
-                if redo { try session.redo(plain: style.plain) } else { try session.undo(plain: style.plain) }
+                let tables = media.showingTables
+                try media.preservingTableSorts {
+                    if redo { try session.redo(plain: style.plain) } else { try session.undo(plain: style.plain) }
+                }
+                if tables {
+                    // A structural undo can replace the table's first pipe.
+                    // Rebuild the mark before the next paint hides its source.
+                    refreshSyntax(opening: true)
+                    invalidate()
+                }
                 if let view { view.scrollRangeToVisible(view.selectedRange) }
             } catch { controls.problem = error.localizedDescription }
         }
@@ -558,6 +567,7 @@ struct EditorSurface: UIViewRepresentable {
             if note != nil { controls.dismissNote += 1 }
             guard let view, !blocked, view.markedTextRange == nil, style.format == "md" else { return }
             let point = gesture.location(in: view)
+            for case let table as EditorTablePreview in view.subviews { table.clearSelection() }
             if placeCaretBelowTable(at: point) { return }
             let local = CGPoint(x: point.x - view.textContainerInset.left, y: point.y - view.textContainerInset.top)
             let manager = view.layoutManager

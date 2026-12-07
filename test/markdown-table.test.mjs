@@ -7,6 +7,8 @@ import {
   tableSelection,
   appendTableColumn,
   appendTableRow,
+  removeTableRow,
+  removeTableColumn,
   parseMarkdownTable,
   tableWidthChanges,
 } from "../src/markdown-table.ts";
@@ -211,4 +213,105 @@ test("toolbar selections materialize missing cells and preserve surrounding esca
     tableSelection("```\n" + changed + "\n```", at + 4, at + 7),
     null,
   );
+});
+
+test("removing body rows leaves the header and following conversation intact", () => {
+  const note = "\n\n[[comment(A): keep]]\n\nAfter";
+  const header = "| Name |\n| :-------: |";
+  const source = header + "\n| Ada |\n| Eve |\n| Bob |" + note;
+  for (const [row, name] of [
+    [1, "Ada"],
+    [2, "Eve"],
+    [3, "Bob"],
+  ]) {
+    assert.equal(
+      apply(source, removeTableRow(source, row)),
+      source.replace("\n| " + name + " |", ""),
+    );
+  }
+  const only = header + "\n| Ada |" + note;
+  assert.equal(apply(only, removeTableRow(only, 1)), header + note);
+  for (const row of [-1, 0, 1.5, 4, NaN])
+    assert.equal(removeTableRow(source, row), null);
+  assert.equal(removeTableRow(header, 1), null);
+  assert.equal(removeTableRow("text", 1), null);
+});
+
+test("deleting a column touches only its source tokens and preserves alignment, escapes and extra cells", () => {
+  const note = "\n\n[[comment(A): keep]]";
+  const source =
+    "| A | B | C |\n| :------ | :---: | ----------: |\n| a\\|b | x | [link](x.md) | extra |" +
+    note;
+  const edits = removeTableColumn(source, 1);
+  assert.deepEqual(
+    edits.map(({ from, to, insert }) => [source.slice(from, to), insert]),
+    [
+      [" B |", ""],
+      [" :---: |", ""],
+      [" x |", ""],
+    ],
+  );
+  const changed = apply(source, edits);
+  assert.equal(
+    changed,
+    "| A | C |\n| :------ | ----------: |\n| a\\|b | [link](x.md) | extra |" +
+      note,
+  );
+  const parsed = parseMarkdownTable(changed);
+  assert.deepEqual(parsed.widths, [6, 10]);
+  assert.deepEqual(parsed.align, ["left", "right"]);
+  assert.deepEqual(
+    parsed.rows[1].map((c) => c.text),
+    ["a|b", "[link](x.md)"],
+  );
+  for (const column of [-1, 1.5, 3, NaN])
+    assert.equal(removeTableColumn(source, column), null);
+  assert.equal(removeTableColumn("not a table", 0), null);
+});
+
+test("removing either column leaves a valid one-column table with optional outer pipes, blank and ragged rows", () => {
+  for (const left of ["", "| "])
+    for (const right of ["", " |"]) {
+      const line = (a, b) => left + a + " | " + b + right;
+      const source = [
+        line("Name", "# Heading"),
+        line(":---", "-----:"),
+        line("one \\| two", "- list"),
+        "|  |  |",
+        "Ada",
+        "| Eve",
+        "Bob |",
+        "| Mia |",
+        "| x | y | surplus |",
+      ].join("\n");
+      const before = parseMarkdownTable(source);
+      for (const column of [0, 1]) {
+        const changed = apply(source, removeTableColumn(source, column));
+        const after = parseMarkdownTable(changed);
+        assert.deepEqual(
+          after.rows.map((row) => row[0].text),
+          before.rows.map((row) => row[1 - column].text),
+        );
+        assert.deepEqual(after.align, [before.align[1 - column]]);
+        assert.ok(changed.endsWith("surplus |"));
+        assert.equal(removeTableColumn(changed, 0), null);
+      }
+    }
+});
+
+test("deletions refuse hidden records in their range and preserve unrelated comment items", () => {
+  const record = "[[comment(A): keep]]";
+  const source = "| A | B |\n| --- | --- |\n| x | " + record + " |\n| y | z |";
+  assert.equal(removeTableRow(source, 1), null);
+  assert.equal(removeTableColumn(source, 1), null);
+  for (const changes of [
+    removeTableRow(source, 2),
+    removeTableColumn(source, 0),
+  ]) {
+    const at = source.indexOf(record);
+    assert.ok(
+      changes.every(({ from, to }) => to <= at || from >= at + record.length),
+    );
+    assert.ok(apply(source, changes).includes(record));
+  }
 });
