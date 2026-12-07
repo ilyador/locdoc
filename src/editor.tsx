@@ -35,11 +35,7 @@ import {
 } from "./editor-commands";
 import { userEngagement } from "./editor-engagement";
 import { documentSelection } from "./editor-selection";
-import {
-  documentPathPaste,
-  fileDropEvents,
-  linkEvents,
-} from "./editor-events";
+import { documentPathPaste, fileDropEvents, linkEvents } from "./editor-events";
 import {
   editorAccess,
   guardedUndoKeymap,
@@ -185,7 +181,7 @@ export const MarkdownEditor = forwardRef<
       },
       insertLink(url, label, anchor) {
         const v = formatted();
-        if (v && anchor) insertDocumentLink(v, ydoc, url, label, anchor);
+        if (v && anchor) return insertDocumentLink(v, ydoc, url, label, anchor);
       },
       toggleTasks() {
         const v = formatted();

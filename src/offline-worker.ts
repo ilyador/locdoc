@@ -80,7 +80,7 @@ async function resource(
       key &&
       response.status === 200 &&
       Number(response.headers.get("Content-Length") || 0) <= 20_000_000 &&
-      /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|quicktime)|font\/[\w.+-]+|application\/(font-woff|octet-stream)|text\/css)$/.test(
+      /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|quicktime)|font\/[\w.+-]+|application\/(font-woff|octet-stream)|text\/(?:css|csv))$/.test(
         type,
       )
     ) {

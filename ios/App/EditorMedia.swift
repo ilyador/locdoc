@@ -12,6 +12,7 @@ final class EditorMedia {
     private var scan: Task<Void, Never>?
     private var thumbnails: [EditorMark: Thumbnail] = [:]
     private(set) var marks = EditorMarkIndex()
+    private(set) var awaitingTables = false
 
     // Serialize scans. A queued scan superseded by another keystroke can
     // discard its snapshot before entering the synchronous Rust parser.
@@ -24,6 +25,7 @@ final class EditorMedia {
     private let parser = Parser()
     var showingTables: Bool { !tables.isEmpty }
     private var tables: [EditorMark: EditorTablePreview] = [:]
+    private var csv = [EditorMark: CSVPreview]()
     private var boxes: [TaskButton] = []
     private var version = -1
     private var token: String?
@@ -39,6 +41,7 @@ final class EditorMedia {
     func refresh(_ storage: NSTextStorage, markdown: Bool, opening: Bool, changed: @escaping () -> Void) {
         scan?.cancel()
         guard markdown else {
+            awaitingTables = false
             marks = EditorMarkIndex()
             clear()
             return
@@ -46,21 +49,40 @@ final class EditorMedia {
         // Avoid briefly displaying raw syntax on ordinary document opens.
         // Longer files and subsequent typing always parse away from the UI.
         if opening, storage.length <= 16_384, let initial = try? EditorMark.parse(storage.string) {
+            awaitingTables = false
             marks = EditorMarkIndex(initial)
             return
         }
-        if opening { marks = EditorMarkIndex() }
+        if opening {
+            // Defer the first drawing of a large Markdown document that may
+            // contain tables until its layout can include them. Start that scan
+            // immediately. Never delay a mounted table during a full rebase.
+            awaitingTables = storage.string.contains("|")
+            if !awaitingTables || !showingTables { marks = EditorMarkIndex() }
+        }
+        let immediate = opening || awaitingTables
         scan = Task { [weak self, weak storage, parser] in
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            if !immediate { do { try await Task.sleep(for: .milliseconds(120)) } catch { return } }
             guard let source = storage?.string else { return }
-            guard let result = await parser.parse(source), !Task.isCancelled, let self else { return }
-            self.marks = result
+            let result = await parser.parse(source)
+            guard !Task.isCancelled, let self else { return }
+            self.awaitingTables = false
+            self.marks = result ?? EditorMarkIndex()
             changed()
         }
     }
 
     func moved(_ edit: TextEdit) {
-        marks.move(edit)
+        marks.move(edit, editingTableAt: controls.editingTableAt)
+        let mounted = tables
+        tables.removeAll(keepingCapacity: true)
+        for (mark, table) in mounted {
+            if let next = mark.moving(by: edit, editingTableAt: controls.editingTableAt) {
+                tables[next] = table
+            } else {
+                table.removeFromSuperview()
+            }
+        }
         let previous = thumbnails
         thumbnails.removeAll(keepingCapacity: true)
         for (mark, tile) in previous {
@@ -71,11 +93,21 @@ final class EditorMedia {
     private func clear() {
         for thumbnail in thumbnails.values { thumbnail.removeFromSuperview() }
         thumbnails.removeAll()
+        for preview in csv.values { preview.removeFromSuperview() }
+        csv.removeAll()
     }
 
-    func reserve(_ view: UITextView, _ range: NSRange, style: EditorStyle, active: Int?) {
+    // TextKit can ignore spacing before the first paragraph. Reserve a
+    // leading CSV explicitly in the text inset, even in a one-line document.
+    func leadingSpace(_ storage: NSTextStorage) -> CGFloat {
+        guard storage.length > 0 else { return 0 }
+        let first = storage.mutableString.lineRange(for: NSRange())
+        return marks.intersecting(first).contains { $0.kind == .csv } ? CSVPreview.height + 12 : 0
+    }
+
+    func reserve(_ view: UITextView, _ range: NSRange, style: EditorStyle) {
         let storage = view.textStorage
-        for table in tables.values { table.removeFromSuperview() }
+        var mounted = Dictionary(uniqueKeysWithValues: tables.map { ($0.key.range.location, $0.value) })
         tables.removeAll()
         let marks = self.marks.intersecting(range)
         for mark in marks
@@ -83,12 +115,16 @@ final class EditorMedia {
             && NSMaxRange(mark.range) <= storage.length
         {
             storage.setAttributes(style.base, range: mark.range)
-            if let active, NSLocationInRange(active, mark.range) { continue }
+            let table = mounted.removeValue(forKey: mark.range.location) ?? EditorTablePreview()
+            if table.superview == nil { view.addSubview(table) }
             guard
-                let table = EditorTablePreview.make(
+                table.update(
                     view, mark: mark, style: style, controls: controls,
-                    links: self.marks.intersecting(mark.range).filter { $0.kind == .link })
-            else { continue }
+                    inline: self.marks.intersecting(mark.range).filter { $0.kind == .link || $0.kind == .image })
+            else {
+                table.removeFromSuperview()
+                continue
+            }
             let paragraph = NSMutableParagraphStyle()
             paragraph.minimumLineHeight = 1
             paragraph.maximumLineHeight = 1
@@ -103,17 +139,24 @@ final class EditorMedia {
             leading.maximumLineHeight = leading.minimumLineHeight
             storage.addAttribute(.paragraphStyle, value: leading, range: first)
             tables[mark] = table
-            view.addSubview(table)
         }
-        for image in marks where image.kind == .image && NSLocationInRange(image.range.location, range) {
+        for table in mounted.values { table.removeFromSuperview() }
+        for image in marks
+        where (image.kind == .image || image.kind == .csv)
+            && NSLocationInRange(image.range.location, range)
+            && !tables.keys.contains(where: { NSLocationInRange(image.range.location, $0.range) })
+        {
             let line = storage.mutableString.lineRange(for: NSRange(location: image.range.location, length: 0))
             let existing =
                 storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle
             let style = existing?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-            style.paragraphSpacingBefore = Self.height + 12
+            style.paragraphSpacingBefore =
+                image.kind == .csv ? (line.location == 0 ? 0 : CSVPreview.height + 12) : Self.height + 12
             storage.addAttribute(.paragraphStyle, value: style, range: line)
         }
     }
+
+    func openCSV(_ mark: EditorMark) { csv[mark]?.open() }
 
     func show(in view: UITextView, visible: NSRange) {
         if version != session.mediaDisplayRevision || token != session.document?.mediaToken {
@@ -141,31 +184,64 @@ final class EditorMedia {
             count += 1
         }
         while boxes.count > count { boxes.removeLast().removeFromSuperview() }
+        var oldCSV = csv
+        let csvRange = NSUnionRange(visible, view.textStorage.mutableString.lineRange(for: visible))
+        var csvMarks = self.marks.intersecting(csvRange).filter { $0.kind == .csv }
+        if visible.length == 0, view.bounds.minY < view.textContainerInset.top {
+            csvMarks = self.marks.intersecting(view.textStorage.mutableString.lineRange(for: NSRange())).filter {
+                $0.kind == .csv
+            }
+        }
+        for mark in csvMarks where NSMaxRange(mark.range) <= view.textStorage.length {
+            let preview = oldCSV.removeValue(forKey: mark) ?? CSVPreview()
+            if preview.superview == nil {
+                view.addSubview(preview)
+                preview.load(api, cache, session.id, mark.value, token, controls)
+            }
+            csv[mark] = preview
+            let glyph = view.layoutManager.glyphIndexForCharacter(at: mark.range.location)
+            let line = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            preview.frame = CGRect(
+                x: 0, y: line.minY + view.textContainerInset.top - CSVPreview.height - 6,
+                width: view.bounds.width, height: CSVPreview.height)
+        }
+        for (mark, preview) in oldCSV {
+            preview.removeFromSuperview()
+            csv[mark] = nil
+        }
         var rows: [NSRange: [EditorMark]] = [:]
         for image in marks
-        where image.kind == .image && NSLocationInRange(image.range.location, visible)
+        where image.kind == .image
+            && !tables.keys.contains(where: { NSLocationInRange(image.range.location, $0.range) })
+            && NSLocationInRange(image.range.location, visible)
             && NSMaxRange(image.range) <= view.textStorage.length
         {
             let line = view.textStorage.mutableString.lineRange(for: NSRange(location: image.range.location, length: 0))
             rows[line, default: []].append(image)
         }
         var remaining = thumbnails
+        func tile(_ image: EditorMark, in parent: UIView) -> Thumbnail {
+            remaining[image] = nil
+            let thumbnail = thumbnails[image] ?? Thumbnail()
+            if thumbnails[image] == nil {
+                thumbnails[image] = thumbnail
+                thumbnail.load(api, cache, session.id, image.value, token, controls)
+            }
+            if thumbnail.superview !== parent { parent.addSubview(thumbnail) }
+            return thumbnail
+        }
+        for table in tables.values where view.bounds.intersects(table.frame) {
+            for (image, slot) in table.slots {
+                tile(image, in: slot).frame = slot.bounds
+            }
+        }
         let manager = view.layoutManager
         for (line, row) in rows {
             let glyphs = manager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let bounds = manager.boundingRect(forGlyphRange: glyphs, in: view.textContainer)
             let width = (view.bounds.width - 40) / CGFloat(row.count)
             for (index, image) in row.enumerated() {
-                remaining[image] = nil
-                let thumbnail: Thumbnail
-                if let current = thumbnails[image] {
-                    thumbnail = current
-                } else {
-                    thumbnail = Thumbnail()
-                    thumbnails[image] = thumbnail
-                    view.addSubview(thumbnail)
-                    thumbnail.load(api, cache, session.id, image.value, token, controls)
-                }
+                let thumbnail = tile(image, in: view)
                 thumbnail.frame = CGRect(
                     x: 20 + CGFloat(index) * width,
                     y: bounds.minY + view.textContainerInset.top - Self.height - 6,
@@ -295,5 +371,137 @@ private final class TaskButton: UIButton {
             let target = view.textRange(from: a, to: b)
         else { return }
         view.replace(target, withText: raw == "[ ]" ? "x" : " ")
+    }
+}
+
+// Keep byte offsets, even for a file of millions of empty fields. Only
+// visible cells become strings or views. Quoted newlines are part of a cell.
+struct CSVGrid: Sendable {
+    private let bytes: [UInt8]
+    private var starts = [Int32]()
+    private var ends = [Int32]()
+    private var rows = [Int32]()
+    private(set) var columns = 0
+    var count: Int { rows.count }
+
+    init(_ data: Data) throws {
+        guard data.count <= 5_000_000, !data.contains(0), String(data: data, encoding: .utf8) != nil else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        bytes = Array(data)
+        var i = bytes.starts(with: [239, 187, 191]) ? 3 : 0
+        while i < bytes.count {
+            let first = starts.count
+            rows.append(Int32(first))
+            while true {
+                starts.append(Int32(i))
+                if i < bytes.count && bytes[i] == 34 {
+                    i += 1
+                    while true {
+                        while i < bytes.count && bytes[i] != 34 { i += 1 }
+                        guard i < bytes.count else { throw URLError(.cannotParseResponse) }
+                        i += 1
+                        if i == bytes.count || bytes[i] != 34 { break }
+                        i += 1
+                    }
+                    if i < bytes.count && ![13, 10, 44].contains(bytes[i]) { throw URLError(.cannotParseResponse) }
+                } else {
+                    while i < bytes.count && ![13, 10, 44].contains(bytes[i]) { i += 1 }
+                }
+                ends.append(Int32(i))
+                if i == bytes.count || bytes[i] != 44 { break }
+                i += 1
+            }
+            columns = max(columns, starts.count - first)
+            if i < bytes.count && bytes[i] == 13 { i += 1 }
+            if i < bytes.count && bytes[i] == 10 { i += 1 }
+        }
+    }
+
+    subscript(row: Int, column: Int) -> String {
+        let index = Int(rows[row]) + column
+        guard index < (row + 1 < count ? Int(rows[row + 1]) : starts.count) else { return "" }
+        let a = Int(starts[index])
+        let b = Int(ends[index])
+        if a < b && bytes[a] == 34 {
+            return String(decoding: bytes[(a + 1)..<(b - 1)], as: UTF8.self)
+                .replacingOccurrences(of: "\"\"", with: "\"")
+        }
+        return String(decoding: bytes[a..<b], as: UTF8.self)
+    }
+}
+
+@MainActor
+final class CSVPreview: UIScrollView {
+    static let height: CGFloat = 246
+    private var work: Task<Void, Never>?
+    private weak var controls: EditorControls?
+    private var file: URL?
+    private var grid: CSVGrid?
+    private var cells = [UILabel]()
+    private let status = UILabel()
+    deinit { work?.cancel() }
+
+    func load(
+        _ api: API, _ cache: EditorCache, _ id: String, _ path: String, _ token: String?, _ controls: EditorControls
+    ) {
+        self.controls = controls
+        status.text = "Loading CSV…"
+        status.textAlignment = .center
+        status.textColor = UIColor(LD.muted)
+        addSubview(status)
+        work = Task { [weak self] in
+            do {
+                let file = try await cache.media(api: api, id: id, path: path, token: token)
+                let grid = try await Task.detached(priority: .utility) { try CSVGrid(Data(contentsOf: file)) }.value
+                guard let self, !Task.isCancelled else { return }
+                self.file = file
+                self.grid = grid
+                status.text = grid.count == 0 ? "Empty CSV" : nil
+                setNeedsLayout()
+            } catch { self?.status.text = "CSV unavailable" }
+        }
+    }
+
+    func open() { if let file { controls?.preview = file } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        status.frame = bounds
+        guard let grid, grid.count > 0, bounds.width > 0 else { return }
+        let width = max(128, (bounds.width - 44) / CGFloat(grid.columns))
+        let height: CGFloat = 58
+        let total = width * CGFloat(grid.columns)
+        let left = max(0, (bounds.width - total) / 2)
+        let size = CGSize(width: total + left * 2, height: height * CGFloat(grid.count))
+        if contentSize != size { contentSize = size }
+        let first = max(0, min(grid.count, Int(bounds.minY / height)))
+        let column = max(0, min(grid.columns, Int((bounds.minX - left) / width)))
+        var index = 0
+        for row in first..<min(grid.count, first + Int(bounds.height / height) + 2) {
+            for col in column..<min(grid.columns, column + Int(bounds.width / width) + 2) {
+                if index == cells.count {
+                    let label = CSVLabel()
+                    label.numberOfLines = 2
+                    label.textColor = UIColor(LD.text)
+                    label.layer.borderWidth = 0.5
+                    cells.append(label)
+                    addSubview(label)
+                }
+                let label = cells[index]
+                label.backgroundColor = UIColor(row == 0 ? LD.subtle : LD.surface)
+                label.layer.borderColor = UIColor(LD.line).resolvedColor(with: traitCollection).cgColor
+                label.font = .systemFont(ofSize: 15, weight: row == 0 ? .semibold : .regular)
+                label.text = grid[row, col]
+                label.frame = CGRect(
+                    x: left + CGFloat(col) * width, y: CGFloat(row) * height, width: width, height: height)
+                index += 1
+            }
+        }
+        while cells.count > index { cells.removeLast().removeFromSuperview() }
+    }
+
+    private final class CSVLabel: UILabel {
+        override func drawText(in rect: CGRect) { super.drawText(in: rect.insetBy(dx: 12, dy: 6)) }
     }
 }

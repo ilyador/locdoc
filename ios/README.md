@@ -6,6 +6,12 @@ Install the Rust targets for the device and Apple silicon simulator with `rustup
 
 The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixbox.dedyn.io`. Tap a shared document or folder link and enter your name. If iOS opens the website, you can also paste the link into the Open workspace field. Network operations resume when the app is active. Keep the app open for the initial offline download.
 
+## Markdown tables
+
+Tap a cell to edit it. Links and local images render when you leave the cell. Drag a header divider to resize, swipe sideways to reach wider columns, and use **+ Row** or **+ Column** below the table to extend it. The document stays ordinary Markdown.
+
+Put `[Budget](budget.csv)` or `![Budget](budget.csv)` on its own line for a read-only preview of a relative UTF-8 CSV file up to 5 MB. Scroll within the preview and tap the label to open the file. Share lists files that link visitors cannot see.
+
 ## Recent documents widget
 
 Open Locdoc once after installation. In the Home Screen widget gallery, search for Locdoc and add **Recent documents**. The large widget follows the active workspace’s **By date** order. Tap a row to open that document. Cached documents open offline. iOS schedules widget refreshes, so the list can lag behind the app.

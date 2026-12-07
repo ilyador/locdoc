@@ -158,7 +158,7 @@ test("table cells render formatted links and the shared preview opens them witho
   }
 });
 
-test("table web/autolinks, escapes, code and emphasis preview while HTML, media and unsafe links remain inert", () => {
+test("table web/autolinks, escapes, code and emphasis preview and local pictures preview while HTML and unsafe links remain inert", () => {
   const row =
     "| [Web](https://example.com?a=1&amp;b=2) | <https://example.org> | https://example.net | **bold** *em* ~~old~~ `x < y` one \\| two | <script>alert(1)</script> ![x](image.png) [bad](javascript:alert%281%29) |";
   const { view } = editor(
@@ -181,22 +181,77 @@ test("table web/autolinks, escapes, code and emphasis preview while HTML, media 
   assert.equal(view.dom.querySelector("tbody s")?.textContent, "old");
   assert.ok(view.dom.textContent?.includes("one | two"));
   assert.equal(
-    view.dom.querySelectorAll("tbody script, tbody img, tbody video").length,
+    view.dom.querySelectorAll("tbody script, tbody video").length,
     0,
+  );
+  assert.equal(
+    view.dom.querySelector("tbody img")?.getAttribute("src"),
+    "/api/docs/table/media?path=image.png",
   );
   assert.ok(view.dom.textContent?.includes("javascript:alert"));
   assert.ok(view.dom.textContent?.includes("<script>alert(1)</script>"));
 });
 
-test("clicking an ordinary cell still places the caret at its mapped Markdown source", () => {
+test("typing keeps the grid and native field mounted, maps edits and escapes pipes", () => {
   const { view } = editor();
   view.dispatch({ changes: { from: 0, insert: "A prefix.\n\n" } });
+  view.dispatch({
+    selection: { anchor: view.state.doc.toString().indexOf("Ada") },
+    userEvent: "select",
+  });
+  const grid = view.dom.querySelector("table");
   view.dom.querySelector<HTMLElement>("tbody td .md-table-cell")!.click();
-  assert.equal(
-    view.state.selection.main.head,
-    view.state.doc.toString().indexOf("Ada"),
+  const field = view.dom.querySelector<HTMLInputElement>(".md-table-input")!;
+  assert.equal(field.value, "Ada");
+  for (const value of ["Grace", "Grace ", "Grace | Hopper"]) {
+    field.value = value;
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    assert.ok(document.activeElement === field, "keep focus");
+    assert.ok(view.dom.querySelector("table") === grid, "keep grid");
+  }
+  assert.ok(view.state.doc.toString().includes("Grace \\| Hopper"));
+  field.dispatchEvent(
+    new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
   );
-  assert.equal(view.dom.querySelector(".md-table-preview"), null);
+  assert.equal(
+    view.dom.querySelector<HTMLInputElement>("input")?.value,
+    "[**Notes**](Sibling.md)",
+  );
+  assert.equal(
+    view.dom.querySelector("tbody td")?.textContent,
+    "Grace | Hopper",
+  );
+});
+
+test("append controls focus new cells and stale inputs cannot write after revocation", () => {
+  const { view, access } = editor(table);
+  for (const kind of ["row", "column"]) {
+    view.dom
+      .querySelector<HTMLButtonElement>(`[aria-label="Add ${kind}"]`)!
+      .click();
+    const field = view.dom.querySelector<HTMLInputElement>("input")!;
+    assert.ok(
+      document.activeElement === field && !!field,
+      "focus appended cell",
+    );
+    field.value = kind;
+    field.dispatchEvent(new dom.window.Event("input"));
+  }
+  const input = view.dom.querySelector<HTMLInputElement>("input")!;
+  const saved = view.state.doc.toString();
+  assert.deepEqual(
+    parseMarkdownTable(saved)?.rows.map((row) => row.map((c) => c.text)),
+    [
+      ["Name", "Link", "column"],
+      ["Ada", "[**Notes**](Sibling.md)", ""],
+      ["row", "", ""],
+    ],
+  );
+  view.dispatch({ effects: access.reconfigure(EditorState.readOnly.of(true)) });
+  input.value = "stale";
+  input.dispatchEvent(new dom.window.Event("input"));
+  assert.equal(view.state.doc.toString(), saved);
+  assert.equal(view.dom.querySelectorAll("input,button").length, 0);
 });
 
 test("a drag previews without writing, commits separator widths once, survives reopening and undoes cleanly", () => {
@@ -328,4 +383,196 @@ test("another finger cannot take over or complete a column resize", () => {
   );
   pointer(boundary, "pointerup", 220);
   assert.ok(proportions(view)[0] > 50);
+});
+
+test("the outer handle grows a table beyond the page and persists its width across reopening", () => {
+  const { view } = editor();
+  measure(view);
+  const edge = view.dom.querySelectorAll<HTMLElement>(".md-table-resize")[1];
+  pointer(edge, "pointerdown", 400);
+  pointer(edge, "pointermove", 2400);
+  pointer(edge, "pointerup", 2400);
+  const saved = view.state.doc.toString();
+  const data = parseMarkdownTable(saved.slice(saved.indexOf("| Name")))!;
+  assert.deepEqual(data.widths, [45, 555]);
+  const reopened = editor(saved, false).view;
+  const wrap = reopened.dom.querySelector<HTMLElement>(".md-table-preview")!;
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "2400px");
+  assert.ok(wrap.querySelector(".md-table-scroll table"));
+  assert.equal(undo(view), true);
+  assert.equal(view.state.doc.toString(), source);
+});
+
+test("an internal divider keeps growing once its neighbor reaches minimum width", () => {
+  const { view } = editor();
+  measure(view);
+  const divider = handle(view);
+  pointer(divider, "pointerdown", 180);
+  pointer(divider, "pointermove", 980);
+  pointer(divider, "pointerup", 980);
+  const saved = view.state.doc.toString();
+  const data = parseMarkdownTable(saved.slice(saved.indexOf("| Name")))!;
+  assert.deepEqual(data.widths, [245, 18]);
+});
+
+test("CSV previews match the server's standalone references", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const fixtures = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/csv-references.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(new URL(url, "https://locdoc.test").searchParams.get("path")!);
+    return new Response("Name,Note\nAda,Hello", {
+      headers: { "content-type": "text/csv" },
+    });
+  });
+  for (const fixture of fixtures) {
+    calls.length = 0;
+    editor(fixture.source, false);
+    assert.deepEqual(calls, fixture.paths, fixture.name);
+  }
+});
+
+test("CSV keeps quoted fields and formulas inert and ignores a late refresh", async (t) => {
+  const pending: ((r: Response) => void)[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    () => new Promise<Response>((resolve) => pending.push(resolve)),
+  );
+  const { view } = editor("[Data](data.csv)", false);
+  const reply = (i: number, text: string) =>
+    pending[i](
+      new Response(text, {
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
+      }),
+    );
+  const refresh = view.dom.querySelector<HTMLButtonElement>(".md-csv button")!;
+  assert.equal(refresh.textContent, "Refresh");
+  refresh.click();
+  reply(1, '\ufeffName,Note\r\n"A, B","line\n""two"""\r\n=1+2,<img src=x>\r\n');
+  reply(0, "Old");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    Array.from(view.dom.querySelectorAll("th,td"), (el) => el.textContent),
+    ["Name", "Note", "A, B", 'line\n"two"', "=1+2", "<img src=x>"],
+  );
+  assert.equal(
+    view.dom.querySelectorAll("img,input,.md-table-resize").length,
+    0,
+  );
+  assert.equal(view.state.doc.toString(), "[Data](data.csv)");
+});
+
+test("an unavailable CSV can be retried, and Edit link returns to its source", async (t) => {
+  let ok = false;
+  t.mock.method(globalThis, "fetch", async () =>
+    ok
+      ? new Response("A,B\n1,2", { headers: { "Content-Type": "text/csv" } })
+      : new Response("", { status: 403 }),
+  );
+  const { view } = editor("![Data](data.csv)");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(view.dom.textContent?.includes("CSV unavailable"));
+  ok = true;
+  const { retryUnavailableMedia } = await import("../src/markdown-widgets");
+  retryUnavailableMedia(view.dom);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(view.dom.querySelector("td")?.textContent, "1");
+  view.dom.querySelector<HTMLButtonElement>(".md-csv button")!.click();
+  assert.equal(view.dom.querySelectorAll(".md-csv").length, 0);
+  assert.ok(view.dom.textContent?.includes("![Data](data.csv)"));
+});
+
+test("collapsed deletion beside a table cannot remove it or its delimiters", async () => {
+  const { deleteCharBackward, deleteCharForward } =
+    await import("@codemirror/commands");
+  const { view } = editor(table);
+  for (const [anchor, remove] of [
+    [0, deleteCharForward],
+    [table.length, deleteCharBackward],
+  ] as const) {
+    view.dispatch({ selection: { anchor }, userEvent: "select" });
+    remove(view);
+    assert.equal(view.state.doc.toString(), table);
+    assert.ok(view.dom.querySelector("table"));
+  }
+});
+
+test("a remote cell change survives continued typing and conflicts retire the old input", () => {
+  const { view } = editor(table);
+  view.dom.querySelector<HTMLElement>("tbody td")!.click();
+  const input = view.dom.querySelector<HTMLInputElement>("input")!;
+  const replace = (old: string, insert: string) => {
+    const from = view.state.doc.toString().indexOf(old);
+    view.dispatch({ changes: { from, to: from + old.length, insert } });
+  };
+  replace("Notes", "Read");
+  input.value = "Grace";
+  input.dispatchEvent(new dom.window.Event("input"));
+  assert.ok(view.state.doc.toString().includes("Grace | [**Read**]"));
+  replace("Grace", "Peer");
+  input.value = "stale";
+  input.dispatchEvent(new dom.window.Event("input"));
+  assert.ok(view.state.doc.toString().includes("Peer | [**Read**]"));
+});
+
+test("a wide CSV scrolls through every column and pages through rows without editing the file", async (t) => {
+  const header = Array.from({ length: 90 }, (_, i) => String(i)).join(",");
+  const csv = [
+    header,
+    ...Array.from({ length: 101 }, (_, i) => String(i)),
+  ].join("\n");
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(csv, { headers: { "Content-Type": "text/csv" } }),
+  );
+  const { view } = editor("[Sheet](data.csv)");
+  await new Promise((resolve) => setImmediate(resolve));
+  const scroll = view.dom.querySelector<HTMLElement>(".md-table-scroll")!;
+  scroll.scrollLeft = 10800;
+  scroll.dispatchEvent(new dom.window.Event("scroll"));
+  assert.equal(scroll.querySelector("th:last-child")?.textContent, "89");
+  assert.equal(scroll.querySelectorAll("tbody tr").length, 100);
+  scroll.scrollLeft = 0;
+  scroll.dispatchEvent(new dom.window.Event("scroll"));
+  Array.from(view.dom.querySelectorAll("button"))
+    .find((b) => b.textContent === "Next rows")!
+    .click();
+  assert.equal(scroll.querySelector("td")?.textContent, "100");
+  assert.equal(view.state.doc.toString(), "[Sheet](data.csv)");
+});
+
+test("toolbar links use the selected cell and return its rendered focus target", async () => {
+  const Y = await import("yjs");
+  const { insertDocumentLink, selectionAnchor } =
+    await import("../src/editor-commands");
+  const { view } = editor();
+  const doc = new Y.Doc();
+  try {
+    doc.getText("content").insert(0, source);
+    view.dom.querySelector<HTMLElement>("tbody td")!.click();
+    const selection = selectionAnchor(view, doc, false);
+    assert.equal(selection.quote, "Ada");
+    const cell = insertDocumentLink(
+      view,
+      doc,
+      "https://example.org",
+      "A | B",
+      selection.anchor!,
+    );
+    assert.ok(
+      cell === view.dom.querySelector("tbody td"),
+      "return the newly rendered cell",
+    );
+    assert.equal(cell?.querySelector("a")?.textContent, "A | B");
+    assert.equal(view.dom.querySelectorAll("tbody td").length, 2);
+  } finally {
+    doc.destroy();
+  }
 });

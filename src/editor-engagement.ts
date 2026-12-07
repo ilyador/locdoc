@@ -20,7 +20,8 @@ export const engagement = StateField.define<boolean>({
   create: () => false,
   update: (engaged, tr) =>
     engaged ||
-    tr.annotation(Transaction.userEvent) !== undefined ||
+    (tr.annotation(Transaction.userEvent) !== undefined &&
+      !tr.isUserEvent("input.table")) ||
     tr.effects.some((effect) => effect.is(engage)),
 });
 

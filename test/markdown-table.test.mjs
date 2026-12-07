@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import {
   createMarkdownTable,
+  tableCellChange,
+  tableSelection,
+  appendTableColumn,
+  appendTableRow,
   parseMarkdownTable,
   tableWidthChanges,
 } from "../src/markdown-table.ts";
@@ -102,4 +106,109 @@ test("column widths round-trip as ordinary Markdown without changing contents or
   assert.equal(tableWidthChanges(source, [0, 120]), null);
   assert.equal(tableWidthChanges(source, [NaN, 120]), null);
   assert.equal(tableWidthChanges(source, [120]), null);
+});
+
+function apply(source, edits) {
+  assert.ok(edits);
+  for (const { from, to, insert } of edits.toReversed())
+    source = source.slice(0, from) + insert + source.slice(to);
+  const table = markdownLanguage.parser.parse(source).topNode.firstChild;
+  assert.equal(table?.name, "Table");
+  assert.equal(table.to, source.split("\n\n")[0].length);
+  return source;
+}
+
+test("cell edits preserve inline syntax and untouched characters, including escaped pipes and emoji", () => {
+  const source = "|A|B|\n|-|-|\n|a\\|b😀c|[link](x.md)|";
+  const edits = tableCellChange(source, 1, 0, "a|b😁c");
+  const from = source.indexOf("😀");
+  assert.deepEqual(edits, [{ from, to: from + 2, insert: "😁" }]);
+  assert.equal(apply(source, edits), source.replace("😀", "😁"));
+  const changed = apply(source, tableCellChange(source, 1, 0, "a|b\r\nc\\"));
+  assert.deepEqual(
+    parseMarkdownTable(changed).rows[1].map((c) => c.text),
+    ["a|b c\\", "[link](x.md)"],
+  );
+  assert.equal(tableCellChange(source, 1, 2, "x"), null);
+});
+
+test("clearing unwrapped edges and typing block punctuation keeps the table intact", () => {
+  let source = "Name | Value\n--- | ---\nAda | 1";
+  for (const [row, col, value] of [
+    [0, 0, ""],
+    [0, 1, ""],
+    [1, 0, "# Heading"],
+    [1, 1, ""],
+  ]) {
+    source = apply(source, tableCellChange(source, row, col, value));
+    assert.equal(parseMarkdownTable(source).rows[row][col].text, value);
+  }
+});
+
+test("editing a missing trailing cell pads a ragged row without touching another row", () => {
+  for (const last of ["Ada", "| Ada |", "| Ada |  |"]) {
+    const source = "A | B | C\n--- | --- | ---\n" + last;
+    const changed = apply(source, tableCellChange(source, 1, 2, "x | y"));
+    assert.deepEqual(
+      parseMarkdownTable(changed).rows[1].map((c) => c.text),
+      ["Ada", "", "x | y"],
+    );
+  }
+});
+
+test("adding columns retains alignment, resized widths, short rows, surplus source and following records", () => {
+  const note = "\n\n[[comment(A): keep]]";
+  const source = "A | B\n:------ | ----------:\nAda\n| x | y | extra |" + note;
+  const changed = apply(source, appendTableColumn(source));
+  const table = parseMarkdownTable(changed);
+  assert.deepEqual(table.widths, [6, 10, 8]);
+  assert.deepEqual(table.align, ["left", "right", "start"]);
+  assert.deepEqual(
+    table.rows.map((row) => row.map((c) => c.text)),
+    [
+      ["A", "B", ""],
+      ["Ada", "", ""],
+      ["x", "y", ""],
+    ],
+  );
+  assert.ok(changed.endsWith("extra |" + note));
+  assert.equal(appendTableColumn("no table"), null);
+});
+
+test("row insertion works on a header-only table and leaves comments in place", () => {
+  const note = "\n\n[[comment(A): keep]]";
+  const source = createMarkdownTable(1, 2) + note;
+  const changed = apply(source, appendTableRow(source));
+  assert.ok(changed.endsWith(note));
+  assert.deepEqual(
+    parseMarkdownTable(changed).rows[1].map((c) => c.text),
+    ["", ""],
+  );
+  const embedded = "| A |\n| - |\n| [[comment(A): keep]] |";
+  assert.equal(tableCellChange(embedded, 1, 0, "erase"), null);
+});
+
+test("typing in padded blank cells keeps the source readable", () => {
+  const source = createMarkdownTable(2, 2);
+  const value = apply(source, tableCellChange(source, 1, 0, "Ocean"));
+  assert.ok(value.includes("| Ocean |"));
+});
+
+test("toolbar selections materialize missing cells and preserve surrounding escapes", () => {
+  const source = "A | B | C\n--- | --- | ---\n| one \\| two |";
+  const changed = apply(source, tableCellChange(source, 1, 2, ""));
+  assert.ok(changed.endsWith("|  |  |"));
+  const at = changed.indexOf("two");
+  const selection = tableSelection(changed, at, at + 3);
+  assert.equal(selection.column, 0);
+  const linked = apply(
+    changed,
+    selection.replace("[A|B](https://example.org)"),
+  );
+  assert.ok(linked.includes("one \\| [A\\|B](https://example.org)"));
+  assert.equal(tableSelection(changed, at, changed.length), null);
+  assert.equal(
+    tableSelection("```\n" + changed + "\n```", at + 4, at + 7),
+    null,
+  );
 });

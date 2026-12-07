@@ -277,12 +277,13 @@ struct EditorStyle: Equatable {
                 guard part.length > 0, NSMaxRange(item.range) <= text.length else { continue }
                 let span = NSRange(location: part.location - start, length: part.length)
                 switch item.kind {
-                case .link:
+                case .link, .csv:
                     mark(.foregroundColor, Self.teal, span)
                     mark(.underlineStyle, NSUnderlineStyle.single.rawValue, span)
-                    if text.character(at: item.range.location) == 91 {
+                    let bang = item.kind == .csv && text.character(at: item.range.location) == 33 ? 1 : 0
+                    if text.character(at: item.range.location + bang) == 91 {
                         var depth = 1
-                        var i = item.range.location + 1
+                        var i = item.range.location + bang + 1
                         while i < NSMaxRange(item.range) {
                             let unit = text.character(at: i)
                             if unit == 92 {
@@ -292,7 +293,7 @@ struct EditorStyle: Equatable {
                             } else if unit == 93 {
                                 depth -= 1
                                 if depth == 0 {
-                                    hide(NSRange(location: item.range.location, length: 1))
+                                    hide(NSRange(location: item.range.location, length: bang + 1))
                                     hide(NSRange(location: i, length: NSMaxRange(item.range) - i))
                                     break
                                 }

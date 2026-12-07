@@ -1,5 +1,8 @@
 import * as Y from "yjs";
 import { startCompletion } from "@codemirror/autocomplete";
+import type { SyntaxNode } from "@lezer/common";
+import { prepareTableSelection } from "./markdown-table-widget";
+import { syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import {
   plainCommentRecords,
@@ -10,7 +13,7 @@ import {
 import { commentReadingText, sourceComments } from "./comment-syntax";
 import { markdownLink } from "./document-links";
 import { parseFountain, type FountainForce } from "./fountain";
-import { createMarkdownTable } from "./markdown-table";
+import { createMarkdownTable, tableSelection } from "./markdown-table";
 import type { Anchor, Selection } from "./editor-types";
 
 // Toolbar commands. Callers check edit access first; every change edits visible
@@ -66,6 +69,17 @@ export function formatFountainLine(v: EditorView, kind: FountainForce) {
   if (kind === "character") startCompletion(v);
 }
 
+function containingTable(v: EditorView, at: number) {
+  for (const side of [1, -1] as const) {
+    let node: SyntaxNode | null = syntaxTree(v.state).resolveInner(at, side);
+    while (node) {
+      if (node.name === "Table") return node;
+      node = node.parent;
+    }
+  }
+  return null;
+}
+
 export function insertDocumentLink(
   v: EditorView,
   ydoc: Y.Doc,
@@ -75,6 +89,27 @@ export function insertDocumentLink(
 ) {
   const range = resolveCommentAnchor(ydoc, anchor);
   if (!range) return;
+  const table = containingTable(v, range.from);
+  if (table) {
+    const cell = tableSelection(v.state.doc.toString(), range.from, range.to);
+    const changes = cell?.replace(
+      markdownLink(label.replaceAll("\\|", "|"), url.replaceAll("|", "%7C")),
+    );
+    if (changes?.length && cell) {
+      v.dispatch({ changes, userEvent: "input.table" });
+      // The dialog closes after this command. Return the rendered cell so
+      // focus can land there once the editor is no longer inert.
+      for (const wrap of v.dom.querySelectorAll<HTMLElement>(
+        ".md-table-preview",
+      )) {
+        if (v.posAtDOM(wrap) === table.from)
+          return wrap.querySelector("table")?.rows[cell.row]?.cells[
+            cell.column
+          ];
+      }
+    }
+    return;
+  }
   const text = markdownLink(label, url);
   const visible = visibleTextRanges(v.state, range.from, range.to);
   if (!visible.length) return;
@@ -89,6 +124,7 @@ export function insertDocumentLink(
 }
 
 export function toggleTaskList(v: EditorView) {
+  if (containingTable(v, v.state.selection.main.from)) return;
   const range = v.state.selection.main;
   const first = v.state.doc.lineAt(range.from),
     last = v.state.doc.lineAt(range.to > range.from ? range.to - 1 : range.to);
@@ -142,6 +178,7 @@ export function insertMarkdownTable(
   columns: number,
 ) {
   const { from, to } = v.state.selection.main;
+  if (containingTable(v, from)) return;
   const before = v.state.sliceDoc(0, from);
   const prefix =
     before.endsWith("\n\n") || !before
@@ -213,6 +250,7 @@ export function selectionAnchor(
   ydoc: Y.Doc,
   wholeLine: boolean,
 ): Selection {
+  if (!wholeLine) prepareTableSelection(v);
   let { from, to } = v.state.selection.main;
   const plain = v.state.facet(plainCommentRecords);
   if (wholeLine && from === to) {

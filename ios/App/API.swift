@@ -201,6 +201,12 @@ struct API: Codable, Sendable {
         return try await send(request).0
     }
 
+    func csv(_ path: String) async throws -> Data {
+        let (data, response) = try await send(request(path))
+        guard response.mimeType?.lowercased() == "text/csv" else { throw URLError(.cannotDecodeContentData) }
+        return data
+    }
+
     func comments(_ document: String, pending: UUID?) async throws -> Data {
         var request = try request("/api/docs/\(document)/comments")
         request.setValue(pending?.uuidString, forHTTPHeaderField: "X-Locdoc-Pending-Comment")

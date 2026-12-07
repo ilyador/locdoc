@@ -657,13 +657,16 @@ export function DocumentWorkspace({
                 entries={entries}
                 selection={linkSelection?.quote || ""}
                 onInsert={(url, label) => {
-                  editor.current?.insertLink(
+                  const cell = editor.current?.insertLink(
                     url,
                     label,
                     linkSelection?.anchor || null,
                   );
                   setPanel(null);
-                  requestAnimationFrame(() => editor.current?.focus());
+                  requestAnimationFrame(() => {
+                    if (cell?.isConnected) cell.focus();
+                    else editor.current?.focus();
+                  });
                 }}
               />
             )}

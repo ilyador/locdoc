@@ -193,6 +193,7 @@ pub unsafe extern "C" fn ld_preview(ptr: *const u8, len: usize) -> Bytes {
         markdown::preview(source, |range, kind, value| {
             let tag = match kind {
                 markdown::Preview::Image => "image",
+                markdown::Preview::Csv => "csv",
                 markdown::Preview::Link => "link",
                 markdown::Preview::Task => "task",
                 markdown::Preview::Literal => "literal",
@@ -203,7 +204,6 @@ pub unsafe extern "C" fn ld_preview(ptr: *const u8, len: usize) -> Bytes {
         // nested emphasis, escaped punctuation and spans crossing soft breaks.
         if source.contains(['|', '*', '_', '~', '^', '`', '-', '+', '.', ')']) {
             use pulldown_cmark::{Event, Tag, TagEnd};
-            let mut table = false;
             let mut lists = 0usize;
             for (event, range) in markdown::parser(source).into_offset_iter() {
                 let (kind, value) = match event {
@@ -225,17 +225,7 @@ pub unsafe extern "C" fn ld_preview(ptr: *const u8, len: usize) -> Bytes {
                         }
                         continue;
                     }
-                    Event::Start(Tag::Table(_)) => {
-                        table = true;
-                        ("table", String::new())
-                    }
-                    Event::End(TagEnd::Table) => {
-                        table = false;
-                        continue;
-                    }
-                    Event::Start(Tag::Link { dest_url, .. }) if table => {
-                        ("link", dest_url.to_string())
-                    }
+                    Event::Start(Tag::Table(_)) => ("table", String::new()),
                     Event::Start(Tag::Emphasis) => ("italic", "1".into()),
                     Event::Start(Tag::Strong) => ("bold", "2".into()),
                     Event::Start(Tag::Strikethrough) => ("strike", "2".into()),

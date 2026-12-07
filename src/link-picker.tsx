@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Entry } from "./model";
 import { documentDestination, documentTitle, webLink } from "./document-links";
+import { isCsvPath, isLocalMediaPath } from "./markdown-media";
 import { SearchField } from "./search-field";
 import { PathText } from "./ui";
 
@@ -21,6 +22,10 @@ export function LinkPicker({
 }) {
   const [query, setQuery] = useState("");
   const url = webLink(query);
+  const csv =
+    isCsvPath(query.trim()) && isLocalMediaPath(query.trim())
+      ? query.trim()
+      : "";
   const search = query.replace(/^\//, "").toLocaleLowerCase();
   const matches = entries
     .filter(
@@ -31,7 +36,7 @@ export function LinkPicker({
     )
     .slice(0, 20);
   const [active, setActive] = useState(0);
-  const count = url ? 1 : matches.length;
+  const count = url || csv ? 1 : matches.length;
   const results = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = results.current;
@@ -45,6 +50,7 @@ export function LinkPicker({
   }, [active, query, count]);
   const insert = (index: number) => {
     if (url) onInsert(url, selection || new URL(url).hostname);
+    else if (csv) onInsert(csv, selection || csv.split("/").pop()!);
     else if (matches[index])
       onInsert(
         documentDestination(matches[index]),
@@ -97,7 +103,7 @@ export function LinkPicker({
         aria-label="Link destinations"
         className="link-results"
       >
-        {url ? (
+        {url || csv ? (
           <button
             type="button"
             id="link-result-0"
@@ -107,8 +113,8 @@ export function LinkPicker({
           >
             <LinkSimple size={18} />
             <span>
-              <strong>{new URL(url).hostname}</strong>
-              <small>{url}</small>
+              <strong>{url ? new URL(url).hostname : "Link local CSV"}</strong>
+              <small dir="auto">{url || csv}</small>
             </span>
             <ArrowUpRight size={15} />
           </button>
@@ -140,7 +146,7 @@ export function LinkPicker({
         <p className="field-help">
           {query
             ? "No matching documents. You can also paste an HTTP or HTTPS URL."
-            : "Paste a URL to link to a page or shared document."}
+            : "Paste a URL or enter a relative CSV path. A CSV link on its own line displays a table."}
         </p>
       )}
     </form>

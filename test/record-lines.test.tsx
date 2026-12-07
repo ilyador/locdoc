@@ -781,9 +781,9 @@ test("Backspace after records behind a table's or HTML block's blank line joins 
     [
       `| A |\n| - |\n| x |\n\n${record}\n## Next`,
       "## Next",
-      `| A |\n| - |\n| x |## Next\n\n${record}`,
-      // The caret shows the table's source.
-      [": | A |", ": | - |", ": | x |## Next"],
+      `| A |\n| - |\n| x## Next |\n\n${record}`,
+      // The joined text stays visible in the last cell of the rendered grid.
+      [],
     ],
     [
       `<div>\nhi\n</div>\n\n${record}\nAfter\nMore`,
@@ -825,6 +825,11 @@ test("Backspace after records behind a table's or HTML block's blank line joins 
         expected.indexOf(joined),
         `${label}: the caret is where the lines join`,
       );
+      if (source.startsWith("|"))
+        assert.equal(
+          editor.view.dom.querySelector("tbody td")?.textContent,
+          "x## Next",
+        );
       assert.deepEqual(shown(editor.view), rows, `${label}: no empty line`);
       assert.deepEqual(
         sourceComments(editor.text.toString(), false).map((t) => t.messages),
@@ -1042,6 +1047,11 @@ test("joining the empty line that a record's own line shows removes that line an
             userEvent: "select",
           }),
         );
+        if (source.startsWith("|"))
+          assert.equal(
+            editor.view.dom.querySelector("tbody td")?.textContent,
+            "x## Next",
+          );
         assert.deepEqual(shown(editor.view), rows, `${label}: no empty line`);
       } finally {
         editor.close();

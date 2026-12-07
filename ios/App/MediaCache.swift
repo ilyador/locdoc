@@ -137,7 +137,11 @@ private actor MediaDownloads {
             transfer.task.cancel()
             transfers[file.base] = nil
         }
-        if let url = try file.cached(version: expected?.version) { return (url, false) }
+        let csv = path.lowercased().hasSuffix(".csv")
+        let cached = try file.cached(version: expected?.version)
+        // Recheck the current embed and its grant when reopening a CSV.
+        // A versioned offline manifest already identifies the exact file.
+        if let cached, !csv || expected != nil { return (cached, false) }
         // Only Locdoc resolves paths. A reference never becomes an arbitrary
         // local path or URL to which credentials could be sent.
         var route = URLComponents()
@@ -147,12 +151,25 @@ private actor MediaDownloads {
         guard let address = route.string else { throw URLError(.badURL) }
         let ticket = UUID()
         let task = Task<Result, Error> {
-            let data = try await api.data(address.replacingOccurrences(of: "+", with: "%2B"))
+            let path = address.replacingOccurrences(of: "+", with: "%2B")
+            let data: Data
+            do {
+                data = try await (csv ? api.csv(path) : api.data(path))
+            } catch let error as URLError
+                where [
+                    .notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
+                    .cannotConnectToHost, .timedOut,
+                ].contains(error.code)
+            {
+                guard csv, let cached else { throw error }
+                return (cached, false)
+            }
             try Task.checkCancellation()
             if let expected, data.count != expected.bytes { throw URLError(.badServerResponse) }
+            if csv, let cached, (try? Data(contentsOf: cached)) == data { return (cached, false) }
             try WorkspaceWrites.shared.begin(directory)
             defer { WorkspaceWrites.shared.end(directory) }
-            return (try file.write(data, version: expected?.version), true)
+            return (try file.write(data, version: expected?.version, csv: csv), true)
         }
         transfers[file.base] = Transfer(id: ticket, expected: expected, task: task)
         defer { if transfers[file.base]?.id == ticket { transfers[file.base] = nil } }
@@ -198,8 +215,13 @@ private struct MediaFile {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
-    func write(_ data: Data, version: String?) throws -> URL {
-        let record = Record(suffix: try Self.suffix(data), version: version)
+    func write(_ data: Data, version: String?, csv: Bool = false) throws -> URL {
+        if csv {
+            guard data.count <= 5_000_000, !data.contains(0), String(data: data, encoding: .utf8) != nil else {
+                throw URLError(.cannotDecodeContentData)
+            }
+        }
+        let record = Record(suffix: try csv ? "csv" : Self.suffix(data), version: version)
         let file = base.appendingPathExtension(record.suffix)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)

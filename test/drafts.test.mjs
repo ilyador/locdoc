@@ -10,6 +10,7 @@ import {
 } from "../src/drafts.ts";
 import {
   captureInsertion,
+  prepareAttachment,
   insertAttachment,
   documentSession,
 } from "../src/document-session.ts";
@@ -416,5 +417,49 @@ test("save checkpoints coalesce in-flight edits and retry after reconnect", asyn
   assert.equal(await drafts.acknowledge(sent[2]), true);
   assert.equal(drafts.pending, false);
   drafts.dispose();
+  doc.destroy();
+});
+
+test("delayed uploads insert inline in the selected cell and escape filename pipes", () => {
+  const source = "Intro\n\n| Photo | Note |\n| --- | --- |\n|  | untouched |";
+  const doc = seed(source);
+  const text = doc.getText("content");
+  const at = source.indexOf("| untouched");
+  const insert = prepareAttachment(doc, captureInsertion(doc, at));
+  text.insert(0, "New intro\n");
+  insert("![one|two](.assets/photo.png)");
+  assert.equal(
+    text.toString(),
+    "New intro\n" +
+      source.replace("|  |", "| ![one\\|two](.assets/photo.png) |"),
+  );
+  doc.destroy();
+});
+
+test("a completed upload cannot replace newer text in the selected table cell", () => {
+  const source = "| Name |\n| --- |\n| Ada |";
+  const doc = seed(source);
+  const text = doc.getText("content");
+  const at = source.indexOf("Ada");
+  const insert = prepareAttachment(doc, captureInsertion(doc, at, at + 3));
+  text.insert(at + 1, "new");
+  insert("![photo](image.png)");
+  assert.equal(
+    text.toString(),
+    source.replace("Ada", "Anewda![photo](image.png)"),
+  );
+  doc.destroy();
+});
+
+test("removing a table during upload cancels insertion without redirecting it", () => {
+  const source = "| Name |\n| --- |\n| Ada |";
+  const doc = seed(source);
+  const text = doc.getText("content");
+  const at = source.indexOf("Ada");
+  const insert = prepareAttachment(doc, captureInsertion(doc, at, at + 3));
+  text.delete(0, text.length);
+  text.insert(0, "A different paragraph");
+  assert.throws(() => insert("![photo](image.png)"), /table changed/);
+  assert.equal(text.toString(), "A different paragraph");
   doc.destroy();
 });

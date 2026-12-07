@@ -165,11 +165,13 @@
     ]
   },
   {
-    "name": "images in table cells are not previewed",
+    "name": "images in table cells are previewed",
     "source": "| Photo | Note |\n| --- | --- |\n| ![t](table.png) | x |",
     "references": ["table.png"],
     "local": ["table.png"],
-    "rendered": []
+    "rendered": [
+      { "path": "table.png", "alt": "t", "title": "", "block": false }
+    ]
   },
   {
     "name": "an image in a previewed image's description is part of its alt text",

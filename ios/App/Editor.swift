@@ -395,11 +395,14 @@ struct NativeEditor: View {
                 else { throw SyncFailure("Reopen the document before adding an attachment.") }
                 let reference = try await cache.upload(api: api, document: document, data: data, filename: filename)
                 let alt = filename.components(separatedBy: CharacterSet(charactersIn: "\\[]<>\r\n")).joined()
-                let markdown = "\n![\(alt)](\(reference))\n"
                 guard let offset = session.resolve(insertion), session.editable, let submit = controls.submit else {
                     throw APIError(
                         status: 0, message: "The insertion point changed. The attachment is at \(reference).")
                 }
+                let inCell = try controls.isTableCell(controls.projection.visible(offset))
+                let label = inCell ? alt.replacingOccurrences(of: "|", with: "\\|") : alt
+                let image = "![\(label)](\(reference))"
+                let markdown = inCell ? image : "\n" + image + "\n"
                 let change = TextEdit(range: NSRange(location: offset, length: 0), text: markdown)
                 let caret = controls.projection.visible(offset) + markdown.utf16.count
                 submit(EditorCommand(changes: [change], selection: NSRange(location: caret, length: 0)))
@@ -412,6 +415,13 @@ struct NativeEditor: View {
 final class EditorControls {
     @ObservationIgnored var saveReading: (() -> Void)?
     @ObservationIgnored var submit: ((EditorCommand) -> Void)?
+    @ObservationIgnored private(set) var editingTableAt: Int?
+    func submitTable(_ command: EditorCommand, at start: Int) {
+        editingTableAt = start
+        defer { editingTableAt = nil }
+        submit?(command)
+    }
+
     @ObservationIgnored weak var view: UITextView?
     @ObservationIgnored var projection = EditorProjection()
     @ObservationIgnored var inkBlocks: [NSRange] = []
@@ -444,6 +454,25 @@ final class EditorControls {
         view.insertText(cue.replacement(name))
     }
 
+    // Resolve the asynchronous picker destination against the current
+    // projection before choosing inline or standalone attachment syntax.
+    func isTableCell(_ offset: Int) throws -> Bool {
+        guard let view else { throw SyncFailure("Reopen the document before inserting the attachment.") }
+        let source = view.textStorage.mutableString
+        guard
+            let mark = try EditorMark.parse(view.textStorage.string).first(where: {
+                $0.kind == .table && offset >= $0.range.location && offset <= NSMaxRange($0.range)
+            })
+        else { return false }
+        if let grid = EditorGrid(source, range: mark.range),
+            grid.rows.joined().contains(where: { offset >= $0.offset && offset <= $0.offset + $0.length })
+        {
+            return true
+        }
+        if offset == NSMaxRange(mark.range) { return false }
+        throw SyncFailure("The insertion point changed. Select a table cell and try again.")
+    }
+
     func insertLink(
         _ suggested: String, _ destination: String, anchor: EditorAnchor, linkLabel: String, session: SyncSession
     ) {
@@ -455,14 +484,28 @@ final class EditorControls {
             problem = "The selected text changed. Select the link text again."
             return
         }
+        let inCell: Bool
+        do { inCell = try isTableCell(visible.location) } catch {
+            problem = error.localizedDescription
+            return
+        }
         let url = destination.replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E")
+            .replacingOccurrences(of: "|", with: inCell ? "%7C" : "|")
         let suffix = "](<\(url)>)"
         if linkLabel.isEmpty {
             let label = suggested.replacingOccurrences(of: "\n", with: " ")
                 .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "[", with: "\\[")
                 .replacingOccurrences(of: "]", with: "\\]")
             view.selectedRange = visible
-            insert("[" + label + suffix)
+            if inCell {
+                let link = "[" + label.replacingOccurrences(of: "|", with: "\\|") + suffix
+                submit?(
+                    EditorCommand(
+                        changes: [TextEdit(range: range, text: link)],
+                        selection: NSRange(location: visible.location + link.utf16.count, length: 0)))
+            } else {
+                insert("[" + label + suffix)
+            }
         } else {
             submit?(.link(visible, in: view.textStorage.mutableString, suffix: suffix, map: projection))
         }

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "a local link and image on their own lines",
+    "source": "  [Budget](../files/Q1%20costs.CsV)  \n\n![Cast](<Cast list.csv> \"Cast\")",
+    "paths": ["../files/Q1%20costs.CsV", "Cast list.csv"]
+  },
+  {
+    "name": "prose links, adjacent images and table cells do not embed sheets",
+    "source": "See [Budget](private.csv)\n\n![One](one.csv) ![Two](two.csv)\n\n| Name |\n| --- |\n| [Cast](cast.csv) |",
+    "paths": []
+  },
+  {
+    "name": "remote, absolute, fragment, reference-style and code examples stay literal",
+    "source": "[Web](https://example.net/data.csv)\n\n[Disk](/data.csv)\n\n[Anchor](#data.csv)\n\n[Sheet][ref]\n\n[ref]: private.csv\n\n```\n![Private](secret.csv)\n```",
+    "paths": []
+  }
+]

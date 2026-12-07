@@ -431,6 +431,14 @@ impl Store {
         }
     }
     fn media_path(&self, d: &Document, rel: &str) -> Result<PathBuf> {
+        if markdown::csv_path(rel)
+            && !matches!(
+                documents::format(&d.path),
+                Some(documents::Format::Markdown)
+            )
+        {
+            return Err(denied());
+        }
         self.resolve_media(Path::new(&d.path).parent().unwrap(), rel)
     }
     /// The file a media reference names from a folder, inside the root and
@@ -454,6 +462,35 @@ impl Store {
         {
             return Err(denied());
         }
+        // Text has no magic bytes. Both the requested and actual name must
+        // be CSV, with no symlink aliases that could redirect an approval.
+        if markdown::csv_path(rel) || markdown::csv_path(&canonical.to_string_lossy()) {
+            if !markdown::csv_path(rel)
+                || !markdown::local_reference(rel)
+                || !markdown::csv_path(&canonical.to_string_lossy())
+            {
+                return Err(denied());
+            }
+            let mut direct = self.root.join(folder);
+            for part in Path::new(decoded.as_ref()).components() {
+                match part {
+                    Component::ParentDir if direct != self.root => {
+                        direct.pop();
+                    }
+                    Component::Normal(name) => {
+                        direct.push(name);
+                        if fs::symlink_metadata(&direct)?.is_symlink() {
+                            return Err(denied());
+                        }
+                    }
+                    Component::CurDir => {}
+                    _ => return Err(denied()),
+                }
+            }
+            if direct != canonical {
+                return Err(denied());
+            }
+        }
         Ok(canonical)
     }
     /// The identity of the file a media reference names from a document path.
@@ -463,16 +500,17 @@ impl Store {
             .ok()?;
         namespace::Identity::of(&fs::metadata(path).ok()?)
     }
-    /// The images of Markdown source, read as the editor reads it.
+    /// The attachments of Markdown source, read as the editor reads it.
     fn references(content: &str) -> HashSet<String> {
-        markdown::parser(&comments::reading_source(content))
-            .filter_map(|event| match event {
-                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Image { dest_url, .. }) => {
-                    Some(dest_url.to_string())
-                }
-                _ => None,
-            })
-            .collect()
+        let mut references = HashSet::new();
+        markdown::walk(
+            &comments::reading_source(content),
+            |_, _, _| {},
+            |path| {
+                references.insert(path.to_owned());
+            },
+        );
+        references
     }
     /// The media references `content` holds as `d`'s source. A plain text
     /// document has none: its `![...](...)` is text.

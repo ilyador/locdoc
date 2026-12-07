@@ -497,6 +497,104 @@
             XCTAssertNil(threads[0].localID)
         }
 
+        func testGridEditsKeepDelimitersEscapesAndShortRows() throws {
+            let source = NSMutableString(string: "A | B\n:--- | ---:\n🥭\n")
+            func grid() throws -> EditorGrid {
+                try XCTUnwrap(EditorGrid(source, range: NSRange(location: 0, length: source.length)))
+            }
+            func apply(_ edits: [TextEdit]) {
+                for edit in edits { source.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            apply(try grid().edit(row: 1, column: 1, value: "A|B\nC", source: source))
+            XCTAssertTrue(source.contains("A\\|B C"))
+            apply(try grid().edit(row: 0, column: 0, value: "", source: source))
+            XCTAssertEqual(try grid().rows[0].map(\.text), ["", "B"])
+            apply(try grid().addColumn())
+            apply(try grid().addRow())
+            XCTAssertEqual(
+                try grid().rows.map { $0.map(\.text) }, [["", "B", ""], ["🥭", "A|B C", ""], ["", "", ""]])
+            XCTAssertEqual(try grid().separators.map(\.text), [":---", "---:", "---"])
+            XCTAssertTrue(source.hasSuffix("\n"))
+            XCTAssertEqual(try grid().widths(page: 360), [120, 120, 120])
+            XCTAssertEqual(try grid().widths(page: 100), [72, 72, 72])
+        }
+
+        func testTableEditsRetainTrailingConversation() throws {
+            let record = "[[comment(A): Keep this]]"
+            let source = "| Name |\n| --- |\n| fruit |" + record
+            let map = try EditorProjection.parse(source, plain: false)
+            let text = map.display(source) as NSString
+            let grid = try XCTUnwrap(EditorGrid(text, range: NSRange(location: 0, length: text.length)))
+            for edits in [grid.addColumn(), grid.addRow()] {
+                let command = try XCTUnwrap(grid.command(edits, map: map, selection: NSRange()))
+                let next = try XCTUnwrap(map.validated(command.changes, in: source, plain: false))
+                let result = NSMutableString(string: source)
+                for edit in command.changes { result.replaceCharacters(in: edit.range, with: edit.text) }
+                XCTAssertTrue(result.hasSuffix(record))
+                XCTAssertEqual(next.records.count, 1)
+            }
+        }
+
+        func testCSVUsesQuotedRecordsAndLiteralFields() throws {
+            let text = "\u{feff}Name,Text,More\r\n🥭,\"a,\"\"b\"\"\r\nc\",\r\n=1+1\n"
+            let grid = try CSVGrid(Data(text.utf8))
+            XCTAssertEqual(grid.count, 3)
+            XCTAssertEqual(grid.columns, 3)
+            XCTAssertEqual(grid[0, 0], "Name")
+            XCTAssertEqual(grid[1, 1], "a,\"b\"\r\nc")
+            XCTAssertEqual(grid[2, 0], "=1+1")
+            XCTAssertEqual(grid[2, 2], "")
+            XCTAssertThrowsError(try CSVGrid(Data("\"unfinished".utf8)))
+            XCTAssertThrowsError(try CSVGrid(Data([255])))
+            let marks = try EditorMark.parse("[Open](a.csv)\n\n![Data](b.CSV)\n\nSee [file](c.csv) here")
+            XCTAssertEqual(marks.filter { $0.kind == .csv }.map(\.value), ["a.csv", "b.CSV"])
+        }
+
+        @MainActor
+        func testTableFieldSurvivesRepaintAndLosesEditingOnPermissionChange() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 280, height: 420)
+            view.text = "| A | B | C | D |\n| --- | --- | --- | --- |\n| x | y | z | ![pic](cover.png) |"
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render() throws {
+                let marks = try EditorMark.parse(view.text)
+                let mark = try XCTUnwrap(marks.first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark, style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"),
+                        controls: controls, inline: marks.filter { $0.kind == .image }))
+            }
+            func buttons() -> [UIButton] { table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton } }
+            try render()
+            XCTAssertGreaterThan(table.contentSize.width, view.bounds.width)
+            XCTAssertEqual(table.frame.minX, 0)
+            XCTAssertEqual(table.slots.count, 1)
+            let cell = try XCTUnwrap(buttons().first { $0.accessibilityLabel == "Row 2, column 1, x" })
+            cell.sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextField }.first)
+            field.text = "one|two"
+            field.sendActions(for: .editingChanged)
+            try render()
+            XCTAssertTrue(field.superview === table)
+            XCTAssertTrue(view.text.contains("one\\|two"))
+            let column = try XCTUnwrap(buttons().first { $0.accessibilityLabel == "Add column" })
+            column.sendActions(for: .touchUpInside)
+            try render()
+            let added = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextField }.first)
+            XCTAssertEqual(added.accessibilityLabel, "Row 1, column 5")
+            XCTAssertGreaterThan(table.contentOffset.x, 0)
+            view.isEditable = false
+            try render()
+            XCTAssertNil(added.superview)
+            XCTAssertFalse(buttons().contains { $0.accessibilityLabel == "Add row" })
+        }
+
         func testTableCellOffsetsRetainEscapesAndUTF16() throws {
             let text = "| 🥭 | A\\|B |\n| --- | ---: |\n|   | fruit |" as NSString
             let grid = try XCTUnwrap(EditorGrid(text, range: NSRange(location: 0, length: text.length)))

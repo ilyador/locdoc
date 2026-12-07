@@ -83,6 +83,10 @@ function describeUnavailable(
 // it once more.
 const retries = new WeakMap<Element, () => void>();
 
+export function registerMediaRetry(holder: Element, retry: () => void) {
+  retries.set(holder, retry);
+}
+
 // Requests once more each medium shown as unavailable inside `root`, as when
 // the server says an approval may let it serve more of the document's media.
 // One that is still refused becomes a placeholder again, until the next time.
@@ -108,7 +112,7 @@ async function refusal(src: string) {
 }
 
 // Source text reaches the DOM only through properties, never as markup.
-function mediaElement(
+export function mediaElement(
   src: string,
   alt: string,
   title: string,

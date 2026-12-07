@@ -108,6 +108,10 @@ const markdown: SyntaxReference = {
             meaning: "A web address links by itself",
           },
           {
+            source: ["[", "Data", "](", "data.csv", ")"],
+            meaning: "A local CSV link on its own line shows a read-only table",
+          },
+          {
             source: ["![", "alt text", "](", "photo.png", ")"],
             meaning: "Local image; on its own line it shows as a figure",
           },
@@ -169,7 +173,7 @@ const markdown: SyntaxReference = {
               " |",
             ],
             meaning:
-              "Table; colons align columns, dash lengths store resized widths",
+              "Edit cells in place. Add rows or columns below the table. Drag a header edge to resize. Colons set alignment and dashes store widths.",
           },
           {
             source: ["---"],

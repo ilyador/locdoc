@@ -56,8 +56,8 @@ private struct HiddenItem: Decodable {
             "unapproved": "Not approved for link visitors", "missing": "File not found",
             "outside": "Outside your documents folder", "hidden": "In a hidden file or folder",
             "trash": "In a trash folder", "state": "In Locdoc's state folder",
-            "too-large": "Over the 5 MB image or 20 MB video limit",
-            "unsupported": "Not an image or video Locdoc can show",
+            "too-large": "Over the 5 MB image or CSV limit, or the 20 MB video limit",
+            "unsupported": "Not an image, video or CSV file Locdoc can show",
             "invalid": "Not a file path Locdoc can open", "unreferenced": "No longer in this document",
         ][code] ?? code
     }
@@ -293,7 +293,7 @@ private struct ShareForm: View {
                 Spacer()
                 if paths.count > 1 { Button("Show all") { approve(paths) }.disabled(busy) }
             }.font(LD.font(14, .medium)).frame(minHeight: 32).padding(.top, 12)
-            help("People opening the link cannot see these images.").padding(.bottom, 8)
+            help("People opening the link cannot see these files.").padding(.bottom, 8)
             rule
             ForEach(items, id: \.path) { item in
                 HStack(alignment: .top, spacing: 12) {
@@ -395,11 +395,11 @@ private struct ShareForm: View {
             var messages = [String]()
             if !accepted.isEmpty {
                 messages.append(
-                    "Link visitors can now see " + (accepted.count == 1 ? "this image." : "\(accepted.count) images."))
+                    "Link visitors can now see " + (accepted.count == 1 ? "this file." : "\(accepted.count) files."))
             }
             if !result.refused.isEmpty {
                 messages.append(
-                    (result.refused.count == 1 ? "One image" : "\(result.refused.count) images")
+                    (result.refused.count == 1 ? "One file" : "\(result.refused.count) files")
                         + " could not be shown.")
             }
             notice = messages.joined(separator: " ")
@@ -415,13 +415,16 @@ private struct HiddenThumbnail: View {
     let item: HiddenItem
     @State private var image: UIImage?
 
+    private var csv: Bool { item.path.lowercased().hasSuffix(".csv") }
     private var available: Bool { ["unapproved", "hidden"].contains(item.reason) }
     private var video: Bool { ["mp4", "webm", "mov"].contains((item.path as NSString).pathExtension.lowercased()) }
 
     var body: some View {
         ZStack {
             LD.subtle
-            if let image {
+            if csv {
+                Glyph("Table", 18).foregroundStyle(LD.muted)
+            } else if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Glyph(available && video ? "VideoCamera" : "ImageBroken", 18).foregroundStyle(LD.muted)
@@ -430,7 +433,7 @@ private struct HiddenThumbnail: View {
         .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 5))
         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(LD.line))
         .task {
-            guard available, !video,
+            guard available, !video, !csv,
                 let url = try? await EditorCache(directory: directory).media(
                     api: api, id: id, path: item.path, token: token),
                 let original = UIImage(contentsOfFile: url.path)

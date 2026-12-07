@@ -2243,6 +2243,9 @@ test("keyboard link selection stays visible in a long result list", async () => 
     fireEvent.change(input, { target: { value: "/Notes 4.md" } });
     fireEvent.submit(input.closest("form"));
     assert.deepEqual(chosen, ["/Notes 12.md", "/Notes 4.md"]);
+    fireEvent.change(input,{target:{value:"../Data/Game list.csv"}});
+    fireEvent.submit(input.closest("form"));
+    assert.equal(chosen.at(-1),"../Data/Game list.csv");
   } finally {
     page.unmount();
     HTMLElement.prototype.getBoundingClientRect = original;

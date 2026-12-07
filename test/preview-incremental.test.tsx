@@ -943,10 +943,12 @@ test("reused media, table and task controls act at their mapped source positions
     );
     assert.ok(tableCell, "Mapped table cell must be clickable");
     tableCell.click();
-    assert.equal(
-      view.state.selection.main.head,
-      view.state.doc.toString().indexOf("Cell"),
-    );
+    const cellStart = view.state.doc.toString().indexOf("Cell");
+    assert.equal(view.state.selection.main.from, cellStart);
+    assert.equal(view.state.selection.main.to, cellStart + "Cell".length);
+    const input = tableCell.querySelector<HTMLInputElement>(".md-table-input");
+    assert.equal(input?.value, "Cell");
+    input?.blur();
     view.dispatch({ selection: { anchor: 0 } });
     const editImage = view.dom.querySelector<HTMLButtonElement>(".embed-edit");
     assert.ok(editImage, "Mapped media edit control must exist");

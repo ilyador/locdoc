@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { tableSelection } from "./markdown-table.ts";
 import { DraftJournal } from "./drafts.ts";
 import type { WebsocketProvider } from "y-websocket";
 
@@ -14,11 +15,7 @@ export function captureInsertion(
     end: Y.createRelativePositionFromTypeIndex(text, to ?? from ?? text.length),
   };
 }
-export function insertAttachment(
-  ydoc: Y.Doc,
-  position: Insertion,
-  markdown: string,
-) {
+function insertionRange(ydoc: Y.Doc, position: Insertion) {
   const text = ydoc.getText("content");
   const start = Y.createAbsolutePositionFromRelativePosition(
     position.start,
@@ -27,11 +24,64 @@ export function insertAttachment(
   const end = Y.createAbsolutePositionFromRelativePosition(position.end, ydoc);
   const from = start?.type === text ? start.index : text.length;
   const to = end?.type === text ? Math.max(from, end.index) : from;
+  return { from, to };
+}
+export function insertAttachment(
+  ydoc: Y.Doc,
+  position: Insertion,
+  markdown: string,
+) {
+  const text = ydoc.getText("content");
+  const { from, to } = insertionRange(ydoc, position);
   ydoc.transact(() => {
     text.delete(from, to - from);
     text.insert(from, markdown);
   });
 }
+// Capture the intended cell before sending bytes. A relative selection moves
+// with edits, but can also collapse into the next row when its row is removed.
+export function prepareAttachment(ydoc: Y.Doc, position: Insertion) {
+  const text = ydoc.getText("content");
+  function target() {
+    const { from, to } = insertionRange(ydoc, position);
+    const source = text.toString();
+    const cell = tableSelection(source, from, to);
+    return (
+      cell && {
+        replace: cell.replace,
+        column: cell.column,
+        boundary: Y.createRelativePositionFromTypeIndex(text, cell.boundary),
+        selected: source.slice(from, to),
+      }
+    );
+  }
+  const original = target();
+  return (markdown: string) => {
+    const current = target();
+    if (!original && !current) {
+      insertAttachment(ydoc, position, `\n${markdown}\n`);
+      return;
+    }
+    const changes =
+      original &&
+      current &&
+      original.column === current.column &&
+      Y.compareRelativePositions(original.boundary, current.boundary)
+        ? current.replace(markdown, original.selected !== current.selected)
+        : null;
+    if (!changes)
+      throw new Error(
+        "The table changed during upload. Choose the cell again to insert the attachment.",
+      );
+    ydoc.transact(() => {
+      for (const { from, to, insert } of changes.slice().reverse()) {
+        if (to > from) text.delete(from, to - from);
+        if (insert) text.insert(from, insert);
+      }
+    });
+  };
+}
+
 export type DocumentSession = ReturnType<typeof documentSession>;
 export function documentSession(
   id: string,

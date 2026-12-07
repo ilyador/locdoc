@@ -591,9 +591,28 @@ mod tests {
         );
     }
     #[test]
+    fn csv_references_follow_inline_edits_and_destination_changes() {
+        // The existing paragraph hazard index includes brackets and parentheses.
+        // Editing plain text anywhere on that line can change whether it embeds.
+        let mut source = Source::new("[Sheet](data.csv)");
+        assert!(source.references().contains("data.csv"));
+        source.replace(17, 17, " more");
+        assert!(source.references().is_empty());
+        source.replace(17, 22, "");
+        source.replace(8, 12, "other");
+        assert_eq!(
+            source.references(),
+            &HashSet::from(["other.csv".to_owned()])
+        );
+        source.replace(14, 17, "txt");
+        assert!(source.references().is_empty());
+    }
+
+    #[test]
     fn source_index_matches_exact_parser_through_structural_edits() {
         let examples = [
             "Plain words\n\n![x](.assets/a.png)\n",
+            "Plain words\n\n[Sheet](data.csv)\n\nMore words",
             "- Plain words\n\n    ![x](.assets/a.png)\n",
             "![x](\n.assets/a.png\n)\n\nOrdinary words\n",
             "![name][ref]\n\n[ref]: .assets/a.png\n",

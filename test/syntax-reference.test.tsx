@@ -289,6 +289,13 @@ const markdownChecks: Record<string, (source: string) => void> = {
         "https://example.com/",
       ),
     ),
+  "[Data](data.csv)": (source) =>
+    rendered(source, "markdown", (view) => {
+      assert.equal(view.one(".md-csv a")?.textContent, "Data");
+      assert.ok(
+        view.one(".md-csv a")?.getAttribute("href")?.includes("path=data.csv"),
+      );
+    }),
   "![alt text](photo.png)": (source) => {
     rendered(source, "markdown", (view) => {
       const image = view.one("figure.embed img") as HTMLImageElement | null;

@@ -227,7 +227,7 @@ extension EditorProjection {
 struct EditorMark: Decodable, Hashable, Sendable {
     var range: NSRange
     enum Kind: String, Decodable {
-        case image, link, task, literal, continuation, table, italic, bold, strike, sub, sup, code
+        case image, csv, link, task, literal, continuation, table, italic, bold, strike, sub, sup, code
     }
     let kind: Kind
     let value: String
@@ -490,11 +490,11 @@ struct EditorMarkIndex: Sendable {
         return result
     }
 
-    mutating func move(_ edit: TextEdit) {
+    mutating func move(_ edit: TextEdit, editingTableAt: Int? = nil) {
         let delta = edit.text.utf16.count - edit.range.length
         for i in groups.indices.reversed() {
-            if groups[i].end <= edit.range.location { continue }
-            if groups[i].start >= NSMaxRange(edit.range) {
+            if groups[i].end < edit.range.location { continue }
+            if groups[i].start > NSMaxRange(edit.range) {
                 groups[i].offset += delta
                 groups[i].end += delta
                 continue
@@ -503,7 +503,7 @@ struct EditorMarkIndex: Sendable {
             let remaining = groups[i].marks.compactMap { mark -> EditorMark? in
                 var next = mark
                 next.range.location += offset
-                return next.moving(by: edit)
+                return next.moving(by: edit, editingTableAt: editingTableAt)
             }
             if let end = remaining.map({ NSMaxRange($0.range) }).max() {
                 groups[i] = Group(marks: remaining, end: end)
@@ -515,7 +515,18 @@ struct EditorMarkIndex: Sendable {
 }
 
 extension EditorMark {
-    func moving(by edit: TextEdit) -> EditorMark? {
+    func moving(by edit: TextEdit, editingTableAt: Int? = nil) -> EditorMark? {
+        // The asynchronous syntax pass will check the new grammar. Keep the
+        // table mounted in the meantime. An insertion at the boundary is
+        // ordinary neighboring prose unless a table control made the edit.
+        if kind == .table, edit.range.location >= range.location, NSMaxRange(edit.range) <= NSMaxRange(range),
+            editingTableAt == range.location
+                || (edit.range.location > range.location && edit.range.location < NSMaxRange(range))
+        {
+            var result = self
+            result.range.length += edit.text.utf16.count - edit.range.length
+            return result.range.length > 0 ? result : nil
+        }
         if NSMaxRange(range) <= edit.range.location { return self }
         guard range.location >= NSMaxRange(edit.range) else { return nil }
         var result = self

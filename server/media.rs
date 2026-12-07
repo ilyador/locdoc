@@ -150,9 +150,24 @@ pub(super) async fn media(
             .map_err(|error| refused(s, &id, &q, &authorize, error)))
     })
     .await?;
-    let (path, len, mime) = match served {
+    let (source, len, mime) = match served {
         Ok(file) => file,
         Err(refused) => return Ok(refused),
+    };
+    let path = match source {
+        MediaSource::File(path) => path,
+        MediaSource::Csv(bytes) => {
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, mime),
+                    (header::CONTENT_DISPOSITION, "attachment"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    (header::CACHE_CONTROL, "private, no-store"),
+                ],
+                bytes,
+            )
+                .into_response());
+        }
     };
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let mut start = 0;
@@ -254,12 +269,51 @@ fn requester(s: &Store, d: &Document, q: &Media, h: &HeaderMap) -> Result<(bool,
         .0;
     Ok((owner, capability))
 }
+#[derive(Debug)]
+pub(super) enum MediaSource {
+    File(PathBuf),
+    Csv(Vec<u8>),
+}
+
+// Return the validated bytes themselves. Reopening by path after checking
+// the text could serve a different file. A hard link cannot prove a CSV is
+// independent of private notes or state.
+fn csv_bytes(path: &Path, metadata: &fs::Metadata) -> std::result::Result<Vec<u8>, &'static str> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() == 0 {
+        return Err("unsupported");
+    }
+    if metadata.len() > (5 * MB) as u64 {
+        return Err("too-large");
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| "missing")?;
+    let opened = file.metadata().map_err(|_| "missing")?;
+    if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() || opened.nlink() != 1 {
+        return Err("unsupported");
+    }
+    let mut bytes = Vec::new();
+    file.take((5 * MB + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "unsupported")?;
+    if bytes.len() > 5 * MB {
+        return Err("too-large");
+    }
+    if bytes.is_empty() || bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+        return Err("unsupported");
+    }
+    Ok(bytes)
+}
+
 pub(super) fn media_file(
     s: &Store,
     id: &str,
     q: &Media,
     h: &HeaderMap,
-) -> Result<(PathBuf, usize, &'static str)> {
+) -> Result<(MediaSource, usize, &'static str)> {
     let d = s.doc(id)?;
     let (owner, capability) = requester(s, &d, q, h)?;
     // A plain text document names no media, not even for its owner.
@@ -267,7 +321,8 @@ pub(super) fn media_file(
         return Err(denied());
     }
     let path = s.media_path(&d, &q.path)?;
-    if !owner || capability {
+    let csv = markdown::csv_path(&q.path);
+    if !owner || capability || csv {
         // Never open the Markdown file here: even a read would break our
         // projection lease. Room source is committed before its lock is freed.
         let existing = s.rooms.lock().unwrap().get(&d.id).cloned();
@@ -276,22 +331,34 @@ pub(super) fn media_file(
             None => s.room(&d)?,
         };
         let mut room = room.lock().unwrap();
-        let allowed = room
-            .references(s, &d)?
-            .iter()
-            .filter_map(|p| s.media_path(&d, p).ok())
-            .any(|p| p == path);
-        if !allowed || (!capability && !s.active_attachment_allowed(&d, &path)) {
+        let references = room.references(s, &d)?;
+        let allowed = if csv {
+            references.contains(&q.path)
+        } else {
+            references
+                .iter()
+                .filter_map(|p| s.media_path(&d, p).ok())
+                .any(|p| p == path)
+        };
+        if !allowed || (!owner && !s.active_attachment_allowed(&d, &path)) {
             return Err(denied());
         }
     }
     let metadata = fs::metadata(&path)?;
-    let (len, mime) = media_kind(&path, &metadata)?;
+    let result = if csv {
+        let bytes =
+            csv_bytes(&path, &metadata).map_err(|_| bad("Choose a UTF-8 CSV file up to 5 MB."))?;
+        let len = bytes.len();
+        (MediaSource::Csv(bytes), len, "text/csv; charset=utf-8")
+    } else {
+        let (len, mime) = media_kind(&path, &metadata)?;
+        (MediaSource::File(path), len, mime)
+    };
     if owner {
         // The owner's editor sees an approved image edited in place.
         s.refresh_served_media(&d, &q.path, &metadata);
     }
-    Ok((path, len, mime))
+    Ok(result)
 }
 /// The size and type of a file Locdoc serves as media: a supported image up
 /// to 5 MB or video up to 20 MB, by its bytes rather than its name.
@@ -342,7 +409,7 @@ pub(super) use markdown::local_reference;
 pub(super) fn previewed(content: &str) -> HashSet<String> {
     let mut images = HashSet::new();
     markdown::preview(&comments::reading_source(content), |_, kind, value| {
-        if matches!(kind, markdown::Preview::Image) {
+        if matches!(kind, markdown::Preview::Image | markdown::Preview::Csv) {
             images.insert(value.to_owned());
         }
     });
@@ -398,6 +465,7 @@ fn unresolved(s: &Store, d: &Document, reference: &str) -> &'static str {
         Ok(file) if s.in_state(&file) => "state",
         Ok(file) if in_trash(&file) => "trash",
         // It appeared after `Store::media_path` found nothing there.
+        Ok(_) if markdown::csv_path(reference) => "invalid",
         Ok(_) => "missing",
         // Nothing is there; a spelling that climbs out names nothing inside.
         Err(_) => {
@@ -425,6 +493,9 @@ fn unresolved(s: &Store, d: &Document, reference: &str) -> &'static str {
 /// 20 MB.
 fn unservable(path: &Path, metadata: &fs::Metadata) -> Option<&'static str> {
     use std::io::Read;
+    if markdown::csv_path(&path.to_string_lossy()) {
+        return csv_bytes(path, metadata).err();
+    }
     if !metadata.is_file() || metadata.len() == 0 {
         return Some("unsupported");
     }
@@ -723,6 +794,150 @@ mod tests {
             .unwrap()
     }
 
+    #[tokio::test]
+    async fn csv_reads_require_the_current_embed_and_visitor_approval_including_offline() {
+        let (_dir, s) = store();
+        fs::write(s.root.join("page.md"), "Notes\n").unwrap();
+        let bytes = "Name,Note\r\nAda,\"<script>inert</script>\"\r\n";
+        fs::write(s.root.join("Data.CSV"), bytes).unwrap();
+        let page = link(&s, &s.index_document("page.md").unwrap(), "sheet-link");
+        let room = s.room(&page).unwrap();
+        let visitor = || served(&s, &page, "Data.CSV", Some("sheet-link"), &HeaderMap::new());
+        assert_eq!(
+            served(&s, &page, "Data.CSV", None, &owner(&s)),
+            StatusCode::FORBIDDEN
+        );
+        process_frame(
+            &s,
+            &page,
+            &room,
+            &peer_update(&room, "\n[Budget](Data.CSV)\n"),
+            true,
+            true,
+            &mut Peer::default(),
+        )
+        .unwrap();
+        let source = room_text(&room.lock().unwrap());
+        assert_eq!(visitor(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            hidden_media(&s, &page, &source),
+            [json!({"path":"Data.CSV","reason":"unapproved"})]
+        );
+        assert_eq!(offline_media(&s, &page, &source, false), (json!([]), true));
+        assert_eq!(
+            offline_media(&s, &page, &source, true).0[0]["path"],
+            "Data.CSV"
+        );
+        let (shared, refused) = room
+            .lock()
+            .unwrap()
+            .share_media(&s, &page, &["Data.CSV".into()])
+            .unwrap();
+        assert_eq!(shared, ["Data.CSV"]);
+        assert!(refused.is_empty());
+        assert_eq!(
+            offline_media(&s, &page, &source, false).0[0]["path"],
+            "Data.CSV"
+        );
+        let response = media(
+            State(s.clone()),
+            AxPath(page.id.clone()),
+            Query(Media {
+                path: "Data.CSV".into(),
+                token: Some("sheet-link".into()),
+            }),
+            HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/csv; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            "attachment"
+        );
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), MB)
+                .await
+                .unwrap(),
+            bytes
+        );
+        let mut live = room.lock().unwrap();
+        let text = live.awareness.doc().get_or_insert_text("content");
+        let end = source.find("Data.CSV)").unwrap() + "Data.CSV)".len();
+        text.insert(
+            &mut live.awareness.doc().transact_mut(),
+            end as u32,
+            " in prose",
+        );
+        live.ensure_committed(&s, &page).unwrap();
+        drop(live);
+        assert_eq!(visitor(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn csv_aliases_private_paths_and_invalid_bytes_are_never_shared() {
+        let (dir, s) = store();
+        let paths = [
+            "ok.csv",
+            ".secret.csv",
+            "alias.csv",
+            "note.csv",
+            "hard.csv",
+            "binary.csv",
+            "large.csv",
+            "../outside.csv",
+        ];
+        let source = paths
+            .iter()
+            .map(|path| format!("![Sheet]({path})\n"))
+            .collect::<String>();
+        fs::write(s.root.join("page.md"), &source).unwrap();
+        for name in ["ok.csv", ".secret.csv", "private.md", "large.csv"] {
+            fs::write(s.root.join(name), "a,b\n1,2\n").unwrap();
+        }
+        fs::write(dir.path().join("outside.csv"), "private").unwrap();
+        fs::write(s.root.join("binary.csv"), [0xff, 0]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(s.root.join("large.csv"))
+            .unwrap()
+            .set_len((5 * MB + 1) as u64)
+            .unwrap();
+        std::os::unix::fs::symlink("ok.csv", s.root.join("alias.csv")).unwrap();
+        std::os::unix::fs::symlink("private.md", s.root.join("note.csv")).unwrap();
+        fs::hard_link(s.root.join("private.md"), s.root.join("hard.csv")).unwrap();
+        let page = link(&s, &s.index_document("page.md").unwrap(), "sheet-link");
+        s.room(&page).unwrap();
+        for path in paths {
+            assert_eq!(
+                served(&s, &page, path, Some("sheet-link"), &HeaderMap::new()) == StatusCode::OK,
+                path == "ok.csv",
+                "{path}"
+            );
+            assert_eq!(
+                served(&s, &page, path, None, &owner(&s)) == StatusCode::OK,
+                matches!(path, "ok.csv" | ".secret.csv"),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            offline_media(&s, &page, &source, false)
+                .0
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(hidden_media(&s, &page, &source).len(), paths.len() - 1);
+    }
+
     #[test]
     fn lost_upload_receipt_can_renew_an_expired_asset_without_rewriting_or_double_charging() {
         let (_dir, s) = store();
@@ -976,7 +1191,7 @@ mod tests {
         let page = s.index_document("page.md").unwrap();
         let room = s.room(&page).unwrap();
         // Typed in the owner's browser: nothing here is approved, and only
-        // the first image previews there.
+        // the first image and the table cell preview there.
         let typed = concat!(
             "![shown](shown.png)\n\n![reference][photo]\n\n",
             "[![linked](linked.png)](https://example.test) [![near](near.png)](notes)\n\n",
@@ -995,7 +1210,7 @@ mod tests {
         let payload = document_payload(&s, &owner(&s), &page, &Access::default()).unwrap();
         assert_eq!(
             payload["hiddenMedia"],
-            json!([{"path": "shown.png", "reason": "missing"}])
+            json!([{"path": "cell.png", "reason": "missing"}, {"path": "shown.png", "reason": "missing"}])
         );
     }
 

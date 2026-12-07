@@ -39,54 +39,101 @@ pub(super) fn local_reference(reference: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(super) enum Preview {
     Image,
+    Csv,
     Link,
     Task,
     Literal,
 }
 
-/// The media references of Markdown source that the editor previews: inline
-/// images with a local destination, outside tables and inline links
-/// (`[label](destination)`), and not part of the description of an image it
-/// previews. Reference-style and linked images stay source text there.
-/// `previewedImage` in src/markdown-media.ts is the same rule, and
-/// test/fixtures/media-references.json holds both. The source is parsed as
-/// `Store::references` parses it, so each is a reference the document serves.
-pub(super) fn preview(content: &str, mut visit: impl FnMut(std::ops::Range<usize>, Preview, &str)) {
+pub(super) fn csv_path(path: &str) -> bool {
+    path.as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".csv"))
+}
+
+// Only an explicit link or image alone on its line embeds a local CSV.
+// A casual link in prose must never publish the contents of a data file.
+fn standalone(content: &str, range: &std::ops::Range<usize>) -> bool {
+    !content[range.clone()].contains('\n')
+        && content[..range.start]
+            .chars()
+            .rev()
+            .take_while(|&c| c != '\n')
+            .all(char::is_whitespace)
+        && content[range.end..]
+            .chars()
+            .take_while(|&c| c != '\n')
+            .all(char::is_whitespace)
+}
+
+pub(super) fn preview(content: &str, visit: impl FnMut(std::ops::Range<usize>, Preview, &str)) {
+    walk(content, visit, |_| {});
+}
+
+/// Read references and previews with the same Markdown rules. All ordinary
+/// image destinations count as references, even when the editor leaves them
+/// literal. CSV content is served only for the standalone embeds it previews.
+pub(super) fn walk(
+    content: &str,
+    mut visit: impl FnMut(std::ops::Range<usize>, Preview, &str),
+    mut reference: impl FnMut(&str),
+) {
     use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
-    // Whether each open table, link or image keeps the images inside it from
-    // previewing, as a table, an inline link and a previewed image do.
     let mut open: Vec<bool> = Vec::new();
+    let mut table = false;
     for (event, range) in parser(content).into_offset_iter() {
         match event {
-            Event::Start(Tag::Table(_)) => open.push(true),
+            Event::Start(Tag::Table(_)) => table = true,
+            Event::End(TagEnd::Table) => table = false,
             Event::Start(Tag::Link {
                 link_type,
                 dest_url,
                 ..
             }) => {
+                let inline = link_type == LinkType::Inline;
                 if !open.contains(&true) {
-                    visit(range, Preview::Link, &dest_url);
+                    if inline
+                        && !table
+                        && csv_path(&dest_url)
+                        && local_reference(&dest_url)
+                        && standalone(content, &range)
+                    {
+                        reference(&dest_url);
+                        visit(range, Preview::Csv, &dest_url);
+                    } else {
+                        visit(range, Preview::Link, &dest_url);
+                    }
                 }
-                open.push(link_type == LinkType::Inline);
+                open.push(inline);
             }
-            Event::TaskListMarker(done) => {
-                visit(range, Preview::Task, if done { "x" } else { " " })
-            }
-            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => visit(range, Preview::Literal, ""),
             Event::Start(Tag::Image {
                 link_type,
                 dest_url,
                 ..
             }) => {
+                let local = local_reference(&dest_url);
+                let csv = local && csv_path(&dest_url);
                 let shown = link_type == LinkType::Inline
                     && !open.contains(&true)
-                    && local_reference(&dest_url);
+                    && local
+                    && (!csv || (!table && standalone(content, &range)));
+                if !csv || shown {
+                    reference(&dest_url);
+                }
                 if shown {
-                    visit(range, Preview::Image, &dest_url);
+                    visit(
+                        range,
+                        if csv { Preview::Csv } else { Preview::Image },
+                        &dest_url,
+                    );
                 }
                 open.push(shown);
             }
-            Event::End(TagEnd::Table | TagEnd::Link | TagEnd::Image) => {
+            Event::TaskListMarker(done) => {
+                visit(range, Preview::Task, if done { "x" } else { " " })
+            }
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => visit(range, Preview::Literal, ""),
+            Event::End(TagEnd::Link | TagEnd::Image) => {
                 open.pop();
             }
             _ => {}

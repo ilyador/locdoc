@@ -19,6 +19,7 @@ import { sourceCommentLayer } from "../src/editor-comments";
 import { engagement } from "../src/editor-engagement";
 import { livePreview } from "../src/markdown-preview";
 import {
+  TableWidget,
   InlineMediaWidget,
   MediaWidget,
   explainMedia,
@@ -82,6 +83,26 @@ function media(state: EditorState): Rendered[] {
     if (typeof set === "function") continue;
     for (let cursor = set.iter(); cursor.value; cursor.next()) {
       const widget = cursor.value.spec.widget as WidgetType | undefined;
+      if (widget instanceof TableWidget) {
+        const view = new EditorView({ state, parent: document.body });
+        try {
+          for (const el of view.dom.querySelectorAll<HTMLImageElement>(
+            ".md-table-cell img",
+          )) {
+            const url = new URL(el.src);
+            assert.equal(url.searchParams.get("token"), "visitor-token");
+            found.push({
+              from: cursor.from,
+              path: url.searchParams.get("path")!,
+              alt: el.alt,
+              title: el.title,
+              block: false,
+            });
+          }
+        } finally {
+          view.destroy();
+        }
+      }
       if (!(
         widget instanceof MediaWidget || widget instanceof InlineMediaWidget
       ))

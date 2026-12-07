@@ -1,6 +1,10 @@
 import type { SyntaxNode } from "@lezer/common";
 import { resolveDocumentLink } from "./document-links";
-import { decodeMarkdownText } from "./markdown-media";
+import {
+  decodeMarkdownText,
+  previewedImage,
+  type ImageReference,
+} from "./markdown-media";
 import type { Entry } from "./model";
 
 const inlineStyles: Record<string, readonly [string, string, string]> = {
@@ -42,14 +46,14 @@ export function inlineLink(
   return { href, from, to, label: decodeMarkdownText(read(from, to)) };
 }
 
-// Render only known inline nodes, through DOM properties. In particular images,
-// raw HTML and unsupported links remain text, as in the main editor's tables.
+// Render only known inline nodes through DOM properties.
 export function renderInline(
   read: (from: number, to: number) => string,
   node: SyntaxNode,
   target: HTMLElement,
   path: string,
   entries: Entry[],
+  media: (image: ImageReference) => HTMLElement,
 ) {
   const doc = target.ownerDocument;
   function range(
@@ -72,6 +76,13 @@ export function renderInline(
       parent.append(doc.createTextNode(decodeMarkdownText(read(pos, to))));
   }
   function append(parent: HTMLElement, node: SyntaxNode) {
+    if (node.name === "Image") {
+      const image = previewedImage(read, node);
+      if (image) {
+        parent.append(media(image));
+        return;
+      }
+    }
     const link = inlineLink(read, node, path, entries);
     if (link) {
       const a = doc.createElement("a");

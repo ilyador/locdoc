@@ -252,6 +252,7 @@ struct EditorSurface: UIViewRepresentable {
             media.refresh(view.textStorage, markdown: style.format == "md", opening: opening) { [weak self] in
                 self?.invalidate()
             }
+            if media.awaitingTables { view.alpha = 0 }
             completionScan?.cancel()
             let ink = style.format == "ink"
             guard style.format == "fountain" || ink else { return }
@@ -305,6 +306,17 @@ struct EditorSurface: UIViewRepresentable {
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             reading.interacted()
             guard !blocked, session.editable, revision == session.revision else { return false }
+            // Never let a hardware caret, deletion or native paste edit an
+            // invisible delimiter. Whole-table selections can still be removed.
+            if style.format == "md",
+                media.marks.intersecting(NSRange(location: range.location, length: max(1, range.length))).contains(
+                    where: {
+                        $0.kind == .table
+                            && (range.location > $0.range.location || NSMaxRange(range) < NSMaxRange($0.range))
+                    })
+            {
+                return false
+            }
             if controls.projection.source(range).length != range.length {
                 controls.problem = "This selection crosses a conversation. Edit one side at a time."
                 return false
@@ -412,8 +424,13 @@ struct EditorSurface: UIViewRepresentable {
             controls.projection = next
             let visibleEdit = TextEdit(range: old, text: replacement)
             media.moved(visibleEdit)
-            refreshSyntax()
-            if style.format == "fountain" {
+            let insertedTable =
+                style.format == "md" && replacement.contains("|") && replacement.contains("\n")
+                && replacement.contains("---")
+            refreshSyntax(opening: insertedTable)
+            if insertedTable {
+                invalidate()
+            } else if style.format == "fountain" {
                 checkpoints.invalidate(from: old.location, in: store.mutableString)
                 invalidate()
             } else if let previous = painted, !media.showingTables, dirtyLine == nil,
@@ -530,7 +547,7 @@ struct EditorSurface: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             var target = touch.view
             while let current = target, current !== view {
-                if current is UIControl || current is EditorTablePreview { return false }
+                if current is UIControl || current is EditorTablePreview || current is CSVPreview { return false }
                 target = current.superview
             }
             return true
@@ -551,10 +568,14 @@ struct EditorSurface: UIViewRepresentable {
             let index = manager.characterIndexForGlyph(at: glyph)
             guard
                 let mark = media.marks.intersecting(NSRange(location: index, length: 1)).first(where: {
-                    $0.kind == .link
+                    $0.kind == .link || $0.kind == .csv
                 }),
                 NSMaxRange(mark.range) <= view.textStorage.length
             else { return }
+            if mark.kind == .csv {
+                media.openCSV(mark)
+                return
+            }
             if mark.kind == .link {
                 let source = view.textStorage.mutableString.substring(with: mark.range)
                 let label = source.hasPrefix("[") ? String(source.dropFirst().prefix { $0 != "]" }) : source
@@ -606,9 +627,12 @@ struct EditorSurface: UIViewRepresentable {
             guard let view, !blocked, view.markedTextRange == nil, view.bounds.width > 0, view.bounds.height > 0 else {
                 return
             }
+            guard !media.awaitingTables else { return }
+            defer { if view.alpha != 1 { view.alpha = 1 } }
             let margin: CGFloat = style.playing ? 20 : 22
             let inset = UIEdgeInsets(
-                top: 20, left: margin, bottom: style.scroll ? max(24, view.bounds.height / 2) : 24, right: margin)
+                top: 20 + media.leadingSpace(view.textStorage), left: margin,
+                bottom: style.scroll ? max(24, view.bounds.height / 2) : 24, right: margin)
             if view.textContainerInset != inset {
                 view.textContainerInset = inset
                 painted = nil
@@ -638,7 +662,7 @@ struct EditorSurface: UIViewRepresentable {
                     inkBlocks: controls.inkBlocks,
                     speakers: speakers, taskButtons: true, column: max(1, view.bounds.width - margin * 2),
                     checkpoints: checkpoints)
-                media.reserve(view, range, style: style, active: active)
+                media.reserve(view, range, style: style)
                 if let note {
                     let passage = NSIntersectionRange(controls.projection.visible(note), range)
                     if passage.length > 0 {

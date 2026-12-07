@@ -53,3 +53,15 @@ fn media_references_match_the_editor_fixtures() {
         }
     }
 }
+
+#[test]
+fn only_standalone_local_csv_embeds_are_referenced_and_previewed() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../test/fixtures/csv-references.json")).unwrap();
+    for case in cases {
+        let source = case["source"].as_str().unwrap();
+        let expected: HashSet<String> = serde_json::from_value(case["paths"].clone()).unwrap();
+        assert_eq!(Store::references(source), expected, "{}", case["name"]);
+        assert_eq!(media::previewed(source), expected, "{}", case["name"]);
+    }
+}

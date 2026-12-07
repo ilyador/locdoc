@@ -13,7 +13,11 @@ export type LinkTarget = {
 };
 export type EditorHandle = {
   formatFountain: (kind: FountainForce) => void;
-  insertLink: (url: string, label: string, anchor: Anchor | null) => void;
+  insertLink: (
+    url: string,
+    label: string,
+    anchor: Anchor | null,
+  ) => HTMLElement | void;
   toggleTasks: () => void;
   insert: (text: string) => void;
   insertTable: (rows: number, columns: number) => void;

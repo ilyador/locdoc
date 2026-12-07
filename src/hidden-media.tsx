@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Eye, ImageBroken, VideoCamera } from "@phosphor-icons/react";
+import { Eye, ImageBroken, VideoCamera, Table } from "@phosphor-icons/react";
+import { isCsvPath } from "./markdown-media";
 import { api, send } from "./api";
 import { isVideo, mediaReasons, mediaUrl } from "./markdown-widgets";
 import type { Document, HiddenMedia } from "./model";
@@ -28,6 +29,12 @@ const unavailable = new Set([
 
 function Preview({ doc, item }: { doc: Document; item: HiddenMedia }) {
   const [failed, setFailed] = useState(false);
+  if (isCsvPath(item.path))
+    return (
+      <span className="hidden-media-thumb" aria-hidden="true">
+        <Table size={18} />
+      </span>
+    );
   if (unavailable.has(item.reason) || failed)
     return (
       <span className="hidden-media-thumb is-missing" aria-hidden="true">
@@ -98,6 +105,7 @@ export function HiddenMediaSection({ doc }: { doc: Document }) {
   const approvable = items.filter(
     (item) => item.reason === "unapproved" && !pending.has(item.path),
   );
+  const noun = loaded?.some((item) => isCsvPath(item.path)) ? "file" : "image";
   const show = async (paths: string[]) => {
     const signal = requests.current?.signal;
     if (!signal || signal.aborted) return;
@@ -127,10 +135,10 @@ export function HiddenMediaSection({ doc }: { doc: Document }) {
       setStatus(
         [
           accepted.length
-            ? `Link visitors can now see ${accepted.length === 1 ? "this image" : `${accepted.length} images`}.`
+            ? `Link visitors can now see ${accepted.length === 1 ? `this ${noun}` : `${accepted.length} ${noun}s`}.`
             : "",
           declined.length
-            ? `${declined.length === 1 ? "One image" : `${declined.length} images`} could not be shown.`
+            ? `${declined.length === 1 ? `One ${noun}` : `${declined.length} ${noun}s`} could not be shown.`
             : "",
         ]
           .filter(Boolean)
@@ -177,7 +185,7 @@ export function HiddenMediaSection({ doc }: { doc: Document }) {
             )}
           </div>
           <p className="field-help">
-            People opening the link cannot see these images.
+            People opening the link cannot see these {noun}s.
           </p>
         </>
       )}
@@ -198,7 +206,11 @@ export function HiddenMediaSection({ doc }: { doc: Document }) {
                 >
                   {refusal
                     ? `Not shown: ${reason(refusal)}`
-                    : reason(item.reason)}
+                    : isCsvPath(item.path) && item.reason === "too-large"
+                      ? "Over the 5 MB CSV limit"
+                      : isCsvPath(item.path) && item.reason === "unsupported"
+                        ? "Not a readable UTF-8 CSV"
+                        : reason(item.reason)}
                 </span>
               </span>
               {item.reason === "unapproved" && (

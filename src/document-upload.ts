@@ -4,7 +4,7 @@ import { api } from "./api";
 import { documentFormat } from "./document-format";
 import {
   captureInsertion,
-  insertAttachment,
+  prepareAttachment,
   type DocumentSession,
 } from "./document-session";
 import type { EditorHandle } from "./editor-types";
@@ -50,6 +50,7 @@ export async function uploadAttachment(
         end: Y.createRelativePositionFromJSON(anchor.end),
       }
     : captureInsertion(origin.ydoc);
+  const insert = prepareAttachment(origin.ydoc, position);
   const release = origin.retain();
   try {
     const result = await api<{ path: string; usage: number; queued?: boolean }>(
@@ -61,7 +62,7 @@ export async function uploadAttachment(
       },
     );
     const alt = file.name.replace(/[\\\[\]<>\r\n]/g, "");
-    insertAttachment(origin.ydoc, position, `\n![${alt}](${result.path})\n`);
+    insert(`![${alt}](${result.path})`);
     await origin.drafts.flush();
     setDoc((d) => (d?.id === origin.id ? { ...d, usage: result.usage } : d));
     tell(

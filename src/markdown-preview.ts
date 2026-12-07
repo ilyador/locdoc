@@ -47,7 +47,8 @@ import {
   TaskWidget,
   mediaUrl,
 } from "./markdown-widgets";
-import { mediaPreview, previewedImage } from "./markdown-media";
+import { CsvWidget } from "./csv-widget";
+import { csvReference, mediaPreview, previewedImage } from "./markdown-media";
 import { plainTextSupport } from "./plain-text";
 import { orderedListNumbers } from "./list-numbers";
 import { directionSyntax, markdownDirectionSyntax } from "./text-direction";
@@ -159,6 +160,7 @@ export function livePreview(
   function build(state: EditorState, ranges: PreviewRange[]) {
     const decorations: ReturnType<Decoration["range"]>[] = [];
     const images: ReturnType<Decoration["range"]>[] = [];
+    const tables: ReturnType<Decoration["range"]>[] = [];
     // Read-only views, and editors the user has not engaged with yet, reveal
     // no source: every line renders as if no selection touched it.
     const selection = previewSelection(state);
@@ -198,6 +200,35 @@ export function livePreview(
         enter(n) {
           const { name, from, to } = n;
           if (name === "LocdocComment") return false;
+          if (name === "Link" || name === "Image") {
+            const csv = csvReference((a, b) => state.sliceDoc(a, b), n.node);
+            if (csv) {
+              const line = state.doc.lineAt(from);
+              if (
+                to <= line.to &&
+                !state.sliceDoc(line.from, from).trim() &&
+                !visibleTextRanges(state, to, line.to).some((r) =>
+                  state.sliceDoc(r.from, r.to).trim(),
+                )
+              ) {
+                const end = hiddenAfter(state, line.to);
+                if (inactive(line.from, end)) {
+                  blockStarts.add(line.from);
+                  decorations.push(
+                    Decoration.replace({
+                      widget: new CsvWidget(
+                        mediaUrl(id, csv.path, token),
+                        csv.label,
+                        !state.readOnly,
+                      ),
+                      block: true,
+                    }).range(line.from, end),
+                  );
+                }
+                return false;
+              }
+            }
+          }
           if (name === "Image") {
             const image = previewedImage(
               (a, b) => state.sliceDoc(a, b),
@@ -238,7 +269,8 @@ export function livePreview(
             // The widget also covers records hidden right after the table.
             const end = hiddenAfter(state, to);
             const source = state.sliceDoc(from, to);
-            if (inactive(from, end) && parseMarkdownTable(source, from)) {
+            if (parseMarkdownTable(source, from)) {
+              tables.push(tableRange.range(from, to));
               for (
                 let line = state.doc.lineAt(from).number;
                 line <= state.doc.lineAt(to).number;
@@ -253,6 +285,8 @@ export function livePreview(
                     !state.readOnly,
                     path,
                     entries,
+                    id,
+                    token,
                   ),
                   block: true,
                 }).range(from, end),
@@ -464,6 +498,7 @@ export function livePreview(
     }
     return {
       decorations,
+      tables,
       images,
     };
   }
@@ -473,6 +508,7 @@ export function livePreview(
     return {
       decorations: Decoration.set(value.decorations, true),
       images: Decoration.set(value.images, true),
+      tables: Decoration.set(value.tables, true),
     };
   }
   const field = StateField.define<ReturnType<typeof create>>({
@@ -499,6 +535,7 @@ export function livePreview(
         );
       let decorations = value.decorations.map(tr.changes);
       let images = value.images.map(tr.changes);
+      let tables = value.tables.map(tr.changes);
       const ranges = reread
         ? [{ from: 0, to: tr.state.doc.lineAt(syntaxTree(tr.state).length).to }]
         : previewRanges(tr);
@@ -507,6 +544,11 @@ export function livePreview(
       for (const { from, to } of ranges) {
         const keep = (a: number, b: number) => b < from || a > to;
         decorations = decorations.update({
+          filterFrom: from,
+          filterTo: to,
+          filter: keep,
+        });
+        tables = tables.update({
           filterFrom: from,
           filterTo: to,
           filter: keep,
@@ -521,10 +563,31 @@ export function livePreview(
       return {
         decorations: decorations.update({ add: fresh.decorations, sort: true }),
         images: images.update({ add: fresh.images, sort: true }),
+        tables: tables.update({ add: fresh.tables, sort: true }),
       };
     },
     provide: (f) => [
       EditorView.decorations.from(f, (value) => value.decorations),
+      EditorView.atomicRanges.of((view) => view.state.field(f).tables),
+      // Arrow keys skip the grid. A single Backspace/Delete beside it must
+      // never remove the entire atomic block or one of its hidden delimiters.
+      EditorState.changeFilter.of((tr) => {
+        if (
+          !tr.docChanged ||
+          tr.isUserEvent("input.table") ||
+          !(tr.isUserEvent("delete") || tr.isUserEvent("input")) ||
+          tr.startState.selection.ranges.some((r) => !r.empty)
+        )
+          return true;
+        const tables = tr.startState.field(f).tables;
+        let safe = true;
+        tr.changes.iterChangedRanges((a, b) =>
+          tables.between(a, b, (from, to) => {
+            if (a < to && b > from) safe = false;
+          }),
+        );
+        return safe;
+      }),
       EditorView.blockWrappers.compute([f, commentSplitLine], (state) => {
         // A conversation inside a list item splits its rendered line in two.
         // Only that item needs a wrapper to share its inset across fragments.
@@ -553,6 +616,7 @@ export function livePreview(
 // The extent of every rendered-inline image, kept to notice when a selection
 // starts or stops touching one without moving to another line.
 const inlineImage = Decoration.mark({});
+const tableRange = Decoration.mark({});
 
 function touchedImages(state: EditorState, images: DecorationSet) {
   const touched: number[] = [];

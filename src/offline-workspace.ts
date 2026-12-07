@@ -297,7 +297,7 @@ async function downloadResource(
     throw new Error(`Could not download an attachment (${response.status}).`);
   const type = response.headers.get("Content-Type")?.split(";")[0] || "";
   if (
-    !/^(?:image\/(?:png|jpeg|gif|webp|avif)|video\/(?:mp4|webm|quicktime)|font\/[\w.+-]+|application\/(?:font-woff|octet-stream)|text\/css)$/.test(
+    !/^(?:image\/(?:png|jpeg|gif|webp|avif)|video\/(?:mp4|webm|quicktime)|font\/[\w.+-]+|application\/(?:font-woff|octet-stream)|text\/(?:css|csv))$/.test(
       type,
     )
   )

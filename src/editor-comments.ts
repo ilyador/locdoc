@@ -35,6 +35,7 @@ import {
   sourceCommentTree,
   type SourceThread,
 } from "./comment-syntax";
+import { parseMarkdownTable } from "./markdown-table";
 import { mediaPreview, wholeLineImage } from "./markdown-media";
 import { textDirection, type TextDirection } from "./bidi";
 
@@ -258,10 +259,66 @@ function joinAfterRecords(tr: Transaction) {
       conversations(result.threads) === before &&
       readerText(result) === readerText(reference) &&
       (!join.structure || readerShape(result) === readerShape(reference))
-    )
+    ) {
+      if (!plain) {
+        const close = joinInsideTable(
+          state,
+          joint.records.from,
+          result,
+          correction.mapPos(tr.changes.mapPos(joint.end), -1),
+        );
+        if (
+          close &&
+          conversations(
+            parseSource(close.changes.apply(result.doc).toString(), false)
+              .threads,
+          ) === before
+        )
+          return [
+            tr,
+            {
+              changes: correction.compose(close.changes),
+              selection: { anchor: close.anchor },
+              sequential: true,
+            },
+          ];
+      }
       return [tr, { changes: correction, sequential: true }];
+    }
   }
   return tr;
+}
+
+// Joining after the closing pipe would hide the next line in a surplus
+// cell. Move the pipe past that text, keeping the joined characters intact.
+function joinInsideTable(
+  state: EditorState,
+  at: number,
+  result: ParsedSource,
+  end: number,
+) {
+  let block: SyntaxNode | null = syntaxTree(state).resolveInner(at, -1);
+  while (block && block.name !== "Table") block = block.parent;
+  if (!block || block.to !== at) return null;
+  const table = parseMarkdownTable(state.sliceDoc(block.from, at), block.from);
+  if (!table || table.rows.length < 2) return null;
+  const last = table.rows.at(-1)!.at(-1)!;
+  const suffix = state.sliceDoc(last.to, at);
+  if (!/^[ \t]*\|[ \t]*$/.test(suffix)) return null;
+  const escapes = Array.from(result.text.slice(at, end).matchAll(/\\*\|/g))
+    .filter((m) => m[0].length % 2)
+    .map((m) => ({ from: at + m.index, insert: "\\" }));
+  return {
+    anchor: last.to,
+    changes: ChangeSet.of(
+      [
+        { from: last.to, to: at },
+        ...escapes,
+        { from: end, insert: " " + suffix.trimStart() },
+      ],
+      result.text.length,
+    ),
+  };
 }
 
 // Deleting the line break at `at` joins the text of the next line, which

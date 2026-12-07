@@ -70,7 +70,7 @@ export function imageReference(
   const path = decodeMarkdownText(
     raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw,
   );
-  if (!isLocalMediaPath(path)) return null;
+  if (!isLocalMediaPath(path) || isCsvPath(path)) return null;
   const title = node.getChild("LinkTitle");
   return {
     from: node.from,
@@ -83,8 +83,8 @@ export function imageReference(
   };
 }
 
-// An image the preview shows as media: an inline local image outside tables
-// and inline links ([label](destination), also with an empty destination),
+// An image the preview shows as media: an inline local image outside
+// inline links ([label](destination), also with an empty destination),
 // and not part of the description of an image it shows. Reference-style and
 // linked images stay source text. The server lists exactly these as images
 // link visitors cannot see; both read test/fixtures/media-references.json.
@@ -94,7 +94,6 @@ export function previewedImage(
 ): ImageReference | null {
   for (let parent = node.parent; parent; parent = parent.parent)
     if (
-      parent.name === "Table" ||
       (parent.name === "Link" &&
         parent
           .getChildren("LinkMark")
@@ -115,4 +114,31 @@ export function wholeLineImage(text: string): ImageReference | null {
   const image = paragraph?.name === "Paragraph" ? paragraph.firstChild : null;
   if (!image || image.from !== 0 || text.slice(image.to).trim()) return null;
   return imageReference((from, to) => text.slice(from, to), image);
+}
+
+export function isCsvPath(path: string) {
+  return /\.csv$/i.test(path);
+}
+
+// Only a complete inline destination on its own line embeds a separate file.
+export function csvReference(
+  read: (from: number, to: number) => string,
+  node: SyntaxNode,
+) {
+  if (node.name !== "Link" && node.name !== "Image") return null;
+  const url = node.getChild("URL"),
+    marks = node.getChildren("LinkMark");
+  if (
+    !url ||
+    marks.length < 4 ||
+    read(marks[2].from, marks[2].to) !== "(" ||
+    read(marks.at(-1)!.from, node.to) !== ")"
+  )
+    return null;
+  const path = decodeMarkdownText(read(url.from, url.to).replace(/^<|>$/g, ""));
+  if (!isLocalMediaPath(path) || !isCsvPath(path)) return null;
+  return {
+    path,
+    label: decodeMarkdownText(read(marks[0].to, marks[1].from)) || path,
+  };
 }
