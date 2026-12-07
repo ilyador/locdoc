@@ -39,6 +39,7 @@ import { previewRanges, type PreviewRange } from "./preview-ranges";
 import { fountainPreview } from "./fountain-preview";
 import { fountainSpeakerCompletion } from "./fountain-completion";
 import { emphasisContentRange } from "./emphasis-range";
+import { sortTable, tableOrders } from "./markdown-table-widget";
 import { parseMarkdownTable } from "./markdown-table";
 import {
   InlineMediaWidget,
@@ -287,6 +288,7 @@ export function livePreview(
                     entries,
                     id,
                     token,
+                    state.field(tableOrders).get(from) ?? null,
                   ),
                   block: true,
                 }).range(from, end),
@@ -515,8 +517,12 @@ export function livePreview(
     create,
     update(value, tr) {
       if (tr.reconfigured) return create(tr.state);
+      const sorted = tr.effects.flatMap((e) =>
+        e.is(sortTable) ? [{ from: e.value.at, to: e.value.at }] : [],
+      );
       if (
         !tr.docChanged &&
+        !sorted.length &&
         previewLines(tr.state) === previewLines(tr.startState) &&
         touchedImages(tr.state, value.images) ===
           touchedImages(tr.startState, value.images) &&
@@ -538,7 +544,7 @@ export function livePreview(
       let tables = value.tables.map(tr.changes);
       const ranges = reread
         ? [{ from: 0, to: tr.state.doc.lineAt(syntaxTree(tr.state).length).to }]
-        : previewRanges(tr);
+        : previewRanges(tr, sorted);
       // Range-limited filtering keeps untouched branches and block widgets,
       // including those outside the viewport, intact during editing/scrolling.
       for (const { from, to } of ranges) {
@@ -610,7 +616,7 @@ export function livePreview(
       }),
     ],
   });
-  return [userEngagement, field, mediaPreview.of(true)];
+  return [userEngagement, tableOrders, field, mediaPreview.of(true)];
 }
 
 // The extent of every rendered-inline image, kept to notice when a selection

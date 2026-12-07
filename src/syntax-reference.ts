@@ -173,7 +173,7 @@ const markdown: SyntaxReference = {
               " |",
             ],
             meaning:
-              "Edit cells in place. Add rows or columns below the table. Drag a header edge to resize. Colons set alignment and dashes store widths.",
+              "Edit cells in place. Use a header arrow to sort up, down or back to file order. Drag a header edge to resize. Add rows or columns below.",
           },
           {
             source: ["---"],

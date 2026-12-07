@@ -1,5 +1,6 @@
 import { EditorView, WidgetType } from "@codemirror/view";
 import { csvGrid } from "./csv";
+import { sortButton, type TableSort } from "./table-sort";
 import { registerMediaRetry } from "./markdown-widgets";
 
 const requests = new WeakMap<HTMLElement, AbortController>();
@@ -58,7 +59,10 @@ export class CsvWidget extends WidgetType {
     const nav = doc.createElement("div");
     nav.className = "md-table-actions";
     wrap.append(bar, scroll, nav);
+    let sort: TableSort = null;
+    let sortedHeader = "";
     const load = async () => {
+      const left = scroll.scrollLeft;
       requests.get(wrap)?.abort();
       const controller = new AbortController();
       requests.set(wrap, controller);
@@ -81,6 +85,15 @@ export class CsvWidget extends WidgetType {
           scroll.textContent = "Empty CSV";
           return;
         }
+        // A refresh can replace the entire sheet. Only keep a sort when
+        // the same column still carries the same heading.
+        if (
+          sort &&
+          (sort.column >= grid.columns ||
+            grid.row(0, sort.column, 1)[0] !== sortedHeader)
+        )
+          sort = null;
+        let order = grid.order(sort);
         // Keep one continuous horizontal scrollbar even on very wide files.
         // Only mount nearby columns and one page of rows.
         const page = 100,
@@ -91,6 +104,7 @@ export class CsvWidget extends WidgetType {
         wrap.style.setProperty("--table-min", grid.columns * unit + "px");
         track.style.minInlineSize = "var(--table-min)";
         scroll.replaceChildren(track);
+        scroll.scrollLeft = left;
         let row = 1,
           col = -1;
         const draw = () => {
@@ -126,11 +140,26 @@ export class CsvWidget extends WidgetType {
               cell.className = "md-table-cell";
               cell.textContent = value;
               td.append(cell);
+              if (!index) {
+                const column = col + tr.cells.length;
+                sortButton(td, column, sort, (next) => {
+                  sort = next;
+                  sortedHeader = next ? value : "";
+                  order = grid.order(next);
+                  showPage(1);
+                  track
+                    .querySelector<HTMLButtonElement>(
+                      `th:nth-child(${column - col + 1}) button`,
+                    )
+                    ?.focus({ preventScroll: true });
+                });
+              }
               tr.append(td);
             }
           };
           add(0);
-          for (let i = row; i < Math.min(grid.rows, row + page); i++) add(i);
+          for (let i = row; i < Math.min(grid.rows, row + page); i++)
+            add(order?.[i - 1] ?? i);
           track.replaceChildren(table);
           view.requestMeasure();
         };

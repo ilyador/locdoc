@@ -497,6 +497,229 @@
             XCTAssertNil(threads[0].localID)
         }
 
+        @MainActor
+        func testLiveTableTypingKeepsFocusAndHidesSource() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Table.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let source =
+                "| Game | Notes |\n| --- | --- |\n| **EndStream** | First draft |\n| [Hades](https://example.org) | Released |"
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: source)))
+            let controls = EditorControls()
+            let surface = EditorSurface(
+                session: session, controls: controls, api: api, directory: directory,
+                style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let previous = scene.keyWindow
+            let window = UIWindow(windowScene: scene)
+            let controller = UIViewController()
+            controller.view.backgroundColor = UIColor(LD.surface)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                previous?.makeKey()
+            }
+            view.frame = CGRect(x: 0, y: 70, width: 390, height: 490)
+            controller.view.addSubview(view)
+            view.layoutIfNeeded()
+            coordinator.invalidate()
+            try await Task.sleep(for: .milliseconds(100))
+            let table = try XCTUnwrap(view.subviews.compactMap { $0 as? EditorTablePreview }.first)
+            let cell = try XCTUnwrap(
+                table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
+                    $0.accessibilityLabel == "Row 2, column 2, First draft"
+                })
+            cell.sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            field.insertText(" for the winter showcase")
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(field.isFirstResponder)
+            XCTAssertTrue(session.text.contains("| **EndStream** | First draft for the winter showcase |"))
+            XCTAssertGreaterThan(field.bounds.height, 40)
+            XCTAssertEqual(view.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, .clear)
+            let image = UIGraphicsImageRenderer(size: view.bounds.size).image { context in
+                view.layer.render(in: context.cgContext)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Editing a wrapped Markdown cell"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            run.cancel()
+            await run.value
+        }
+
+        @MainActor
+        func testWideningFirstColumnPushesEveryFollowingColumn() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
+            view.textContainerInset = .zero
+            view.text = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |"
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render() throws {
+                let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark, style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"),
+                        controls: controls, inline: []))
+            }
+            try render()
+            let handle = try XCTUnwrap(
+                table.subviews.flatMap(\.subviews).first { $0.accessibilityLabel == "Resize column 1" })
+            handle.accessibilityIncrement()
+            try render()
+            let row = table.subviews.flatMap(\.subviews).filter { $0.accessibilityLabel?.hasPrefix("Row 2,") == true }
+            XCTAssertEqual(row.map { $0.frame.width }, [136, 120, 120])
+            XCTAssertEqual(row.map { $0.frame.minX }, [0, 136, 256])
+            XCTAssertEqual(table.contentSize.width, 376)
+        }
+
+        func testTableDraftPreservesInlineMarkupAcrossEdits() {
+            var draft = CellDraft("**Hello** [world](https://example.org)")
+            XCTAssertEqual(draft.text, "Hello world")
+            draft.replace(with: "Hi world", preferred: NSRange(location: 0, length: 5))
+            XCTAssertEqual(draft.source, "**Hi** [world](https://example.org)")
+            draft.replace(with: "Hi everyone", preferred: NSRange(location: 3, length: 5))
+            XCTAssertEqual(draft.source, "**Hi** [everyone](https://example.org)")
+        }
+
+        @MainActor
+        func testTableWrapsAndExpandsWhileEditingStyledText() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 300, height: 420)
+            view.text = "| A | B |\n| --- | --- |\n| **Hello** | other |"
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render() throws {
+                let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark, style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"),
+                        controls: controls, inline: []))
+            }
+            try render()
+            let initial = table.bounds.height
+            let cell = try XCTUnwrap(
+                table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
+                    $0.accessibilityLabel == "Row 2, column 1, Hello"
+                })
+            cell.sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            XCTAssertEqual(field.text, "Hello")
+            XCTAssertFalse(field.isScrollEnabled)
+            XCTAssertEqual(field.textContainer.lineFragmentPadding, 0)
+            let long = String(repeating: "words that wrap ", count: 5) + "end"
+            field.text = long
+            table.textViewDidChange(field)
+            try render()
+            XCTAssertTrue(view.text.contains("**" + long + "**"))
+            XCTAssertGreaterThan(table.bounds.height, initial + 44)
+            XCTAssertGreaterThan(field.bounds.height, 44)
+            XCTAssertTrue(field.superview === table)
+        }
+
+        func testTableSortCyclesWithStableNumbersTextAndBlanks() throws {
+            let values = ["Amount", "item 10", "", "2.5", "-1", "  ", "item 2", "2.05", "+2.5"]
+            var sort = TableSort()
+            func order() -> [Int] { sort.order(count: values.count) { row, _ in values[row] } }
+            sort.cycle(0)
+            XCTAssertEqual(order(), [0, 4, 7, 3, 8, 6, 1, 2, 5])
+            sort.cycle(0)
+            XCTAssertEqual(order(), [0, 1, 6, 3, 8, 7, 4, 2, 5])
+            sort.cycle(0)
+            XCTAssertEqual(order(), Array(values.indices))
+        }
+
+        @MainActor
+        func testSortedTableEditsOriginalRowAndSortWorksReadOnly() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 320, height: 420)
+            view.text = "| Name | Note |\n| --- | --- |\n| Item 10 | first |\n| **Item 2** | second |"
+            let original = view.text
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render() throws {
+                let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark, style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"),
+                        controls: controls, inline: []))
+            }
+            func button(_ label: String) throws -> UIButton {
+                try XCTUnwrap(
+                    table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
+                        $0.accessibilityLabel == label
+                    })
+            }
+            view.isEditable = false
+            try render()
+            try button("Sort Name ascending").sendActions(for: .touchUpInside)
+            _ = try button("Row 2, column 2, second")
+            XCTAssertEqual(view.text, original)
+            view.isEditable = true
+            try render()
+            try button("Row 2, column 2, second").sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            field.text = "edited"
+            table.textViewDidChange(field)
+            try render()
+            XCTAssertTrue(view.text.hasSuffix("| Item 10 | first |\n| **Item 2** | edited |"))
+            try button("Sort Name descending").sendActions(for: .touchUpInside)
+            _ = try button("Row 2, column 2, first")
+            try button("Restore original order").sendActions(for: .touchUpInside)
+            _ = try button("Row 3, column 2, edited")
+        }
+
+        @MainActor
+        func testCSVSortCyclesWithoutChangingSource() async throws {
+            let preview = CSVPreview(frame: CGRect(x: 0, y: 0, width: 320, height: 246))
+            let grid = try CSVGrid(Data("Value\n10\n2\n\n".utf8))
+            preview.display(grid)
+            func tap(_ label: String) throws {
+                preview.layoutIfNeeded()
+                let button = try XCTUnwrap(
+                    preview.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityLabel == label })
+                button.sendActions(for: .touchUpInside)
+            }
+            func values() -> [String] {
+                preview.layoutIfNeeded()
+                return preview.subviews.compactMap { $0 as? UILabel }.sorted { $0.frame.minY < $1.frame.minY }
+                    .compactMap(\.text)
+            }
+            try tap("Sort Value ascending")
+            for _ in 0..<100 where values() != ["Value", "2", "10", ""] { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(values(), ["Value", "2", "10", ""])
+            try tap("Sort Value descending")
+            try tap("Restore original order")
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(values(), ["Value", "10", "2", ""])
+            XCTAssertEqual(grid[1, 0], "10")
+        }
+
         func testGridEditsKeepDelimitersEscapesAndShortRows() throws {
             let source = NSMutableString(string: "A | B\n:--- | ---:\n🥭\n")
             func grid() throws -> EditorGrid {
@@ -577,16 +800,16 @@
             XCTAssertEqual(table.slots.count, 1)
             let cell = try XCTUnwrap(buttons().first { $0.accessibilityLabel == "Row 2, column 1, x" })
             cell.sendActions(for: .touchUpInside)
-            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextField }.first)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
             field.text = "one|two"
-            field.sendActions(for: .editingChanged)
+            table.textViewDidChange(field)
             try render()
             XCTAssertTrue(field.superview === table)
             XCTAssertTrue(view.text.contains("one\\|two"))
             let column = try XCTUnwrap(buttons().first { $0.accessibilityLabel == "Add column" })
             column.sendActions(for: .touchUpInside)
             try render()
-            let added = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextField }.first)
+            let added = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
             XCTAssertEqual(added.accessibilityLabel, "Row 1, column 5")
             XCTAssertGreaterThan(table.contentOffset.x, 0)
             view.isEditable = false

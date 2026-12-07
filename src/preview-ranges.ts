@@ -62,10 +62,14 @@ function blockAt(state: EditorState, pos: number, side: -1 | 1) {
     : { from: pos, to: pos };
 }
 
-export function previewRanges(tr: Transaction): PreviewRange[] {
+export function previewRanges(
+  tr: Transaction,
+  extra: PreviewRange[] = [],
+): PreviewRange[] {
   const before = syntaxTree(tr.startState),
     after = syntaxTree(tr.state);
   const ranges = changedBlocks(after, before, tr.changes.invertedDesc);
+  ranges.push(...extra);
   for (const range of changedBlocks(before, after, tr.changes)) {
     const from = tr.changes.mapPos(range.from, -1);
     const to = tr.changes.mapPos(range.to, 1);

@@ -1,3 +1,5 @@
+import { MapMode, StateEffect, StateField } from "@codemirror/state";
+import { sortButton, sortedRows, type TableSort } from "./table-sort";
 import { EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { textDirection } from "./bidi";
@@ -14,6 +16,39 @@ import {
 } from "./markdown-table";
 import { setupTableLayout } from "./table-layout";
 import type { Entry } from "./model";
+
+// Keep each view's order through scrolling, resizing and edits above a table.
+// The effect never changes the shared document or its undo history.
+export const sortTable = StateEffect.define<{ at: number; sort: TableSort }>();
+export const tableOrders = StateField.define<ReadonlyMap<number, TableSort>>({
+  create: () => new Map(),
+  update(previous, tr) {
+    if (!tr.docChanged && !tr.effects.some((e) => e.is(sortTable)))
+      return previous;
+    const next = new Map<number, TableSort>();
+    for (const [at, sort] of previous) {
+      const mapped = tr.isUserEvent("input.table")
+        ? tr.changes.mapPos(at, -1)
+        : tr.changes.mapPos(at, 1, MapMode.TrackAfter);
+      if (mapped !== null) next.set(mapped, sort);
+    }
+    for (const effect of tr.effects)
+      if (effect.is(sortTable)) {
+        const { at, sort } = effect.value;
+        if (sort) next.set(at, sort);
+        else next.delete(at);
+      }
+    return next;
+  },
+});
+
+export function sourceCell(
+  wrap: HTMLElement,
+  row: number,
+  col: number,
+): HTMLTableCellElement | undefined {
+  return mounted.get(wrap)?.cell(row, col);
+}
 
 const mounted = new WeakMap<HTMLElement, ReturnType<typeof mount>>();
 
@@ -36,6 +71,7 @@ export class TableWidget extends WidgetType {
     readonly entries: Entry[] = [],
     readonly id = "",
     readonly token?: string,
+    readonly sort: TableSort = null,
   ) {
     super();
   }
@@ -49,7 +85,11 @@ export class TableWidget extends WidgetType {
     );
   }
   eq(other: TableWidget) {
-    return this.source === other.source && this.sameContext(other);
+    return (
+      this.source === other.source &&
+      this.sort === other.sort &&
+      this.sameContext(other)
+    );
   }
   toDOM(view: EditorView) {
     const wrap = view.dom.ownerDocument.createElement("div");
@@ -59,7 +99,10 @@ export class TableWidget extends WidgetType {
     return wrap;
   }
   updateDOM(dom: HTMLElement, _view: EditorView, old: this) {
-    return this.sameContext(old) && !!mounted.get(dom)?.update(this.source);
+    return (
+      this.sameContext(old) &&
+      !!mounted.get(dom)?.update(this.source, this.sort)
+    );
   }
   destroy(dom: HTMLElement) {
     mounted.get(dom)?.dispose();
@@ -96,7 +139,48 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
   wrap.append(scroll);
   const head = table.createTHead(),
     body = table.createTBody();
-  let active: { row: number; col: number; input: HTMLInputElement } | undefined;
+  // Keep source indices independent of the order of the DOM rows. All edits,
+  // toolbar commands and collaboration offsets refer to the original row.
+  const rows: HTMLTableRowElement[] = [];
+  let order = data.rows.map((_, i) => i);
+  const position = order.slice();
+  let sort = widget.sort;
+  function applyOrder() {
+    const chosen = sort && sort.column < data.widths.length ? sort : null;
+    Array.from(head.rows[0].cells).forEach((th, column) => {
+      sortButton(th, column, chosen, (next) => {
+        active?.input.blur();
+        if (wrap.isConnected)
+          view.dispatch({
+            effects: sortTable.of({ at: view.posAtDOM(wrap), sort: next }),
+          });
+      });
+    });
+    const next = [
+      0,
+      ...sortedRows(rows.length - 1, chosen, (row, col) => {
+        const cell = rows[row].cells[col];
+        return cell.textContent?.trim() || cell.querySelector("img")?.alt || "";
+      }),
+    ];
+    if (next.every((row, i) => row === order[i])) return;
+    const focused = doc.activeElement as HTMLElement | null;
+    const restore = focused && body.contains(focused);
+    order = next;
+    const fragment = doc.createDocumentFragment();
+    order.forEach((row, index) => {
+      if (!row) return;
+      if (widget.editable && position[row] !== index) {
+        position[row] = index;
+        Array.from(rows[row].cells).forEach((_, col) => labelCell(row, col));
+      }
+      fragment.append(rows[row]);
+    });
+    body.replaceChildren(fragment);
+    if (restore) focused.focus({ preventScroll: true });
+  }
+  let active:
+    { row: number; col: number; input: HTMLTextAreaElement } | undefined;
   let writing = false;
   let nodes: Map<number, SyntaxNode> | undefined;
   function direction() {
@@ -145,13 +229,8 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
     view.requestMeasure();
     return current;
   }
-  function render(row: number, col: number) {
-    const td = table.rows[row].cells[col],
-      cell = data.rows[row][col];
-    td.dir = textDirection(cell.text) || "auto";
-    td.style.textAlign = data.align[col];
-    const content = doc.createElement("div");
-    content.className = "md-table-cell";
+  function cellContent(row: number, col: number) {
+    const cell = data.rows[row][col];
     if (!nodes) {
       nodes = new Map();
       const index = nodes;
@@ -161,10 +240,18 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
         },
       });
     }
-    const node = nodes.get(cell.from);
+    return inlineContent(source, nodes.get(cell.from), cell.text);
+  }
+  function inlineContent(
+    text: string,
+    node: SyntaxNode | undefined,
+    fallback: string,
+  ) {
+    const content = doc.createElement("div");
+    content.className = "md-table-cell";
     if (node)
       renderInline(
-        (a, b) => source.slice(a, b),
+        (a, b) => text.slice(a, b),
         node,
         content,
         widget.path,
@@ -177,28 +264,98 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
             view.state.facet(explainMedia),
           ),
       );
-    else content.textContent = cell.text || "\u00a0";
+    else content.textContent = fallback || "\u00a0";
+    return content;
+  }
+  function render(row: number, col: number) {
+    const td = rows[row].cells[col];
+    td.dir = textDirection(data.rows[row][col].text) || "auto";
+    td.style.textAlign = data.align[col];
+    const content = cellContent(row, col);
     if (td.firstChild) td.firstChild.replaceWith(content);
     else td.append(content);
-    if (widget.editable)
-      td.setAttribute(
-        "aria-label",
-        label(row, col) +
-          (content.textContent?.trim() ? ": " + content.textContent : ""),
-      );
+    if (widget.editable) labelCell(row, col);
+  }
+  function labelCell(row: number, col: number) {
+    const td = rows[row].cells[col],
+      content = td.firstElementChild!;
+    td.setAttribute(
+      "aria-label",
+      label(row, col) +
+        (content.textContent?.trim() ? ": " + content.textContent : ""),
+    );
   }
   function label(row: number, col: number) {
-    return `Edit row ${row + 1}, column ${col + 1}`;
+    return `Edit row ${position[row] + 1}, column ${col + 1}`;
   }
-  function edit(row: number, col: number) {
+  // Hit-test before replacing the rendered text or reordering a sorted row.
+  // A pointer places the caret, while keyboard navigation selects the cell.
+  function caret(content: Element, event: MouseEvent, text: string) {
+    const { clientX: x, clientY: y } = event;
+    const point = doc.caretPositionFromPoint?.(x, y);
+    const range = doc.createRange();
+    if (point) range.setEnd(point.offsetNode, point.offset);
+    else {
+      const hit = doc.caretRangeFromPoint?.(x, y);
+      if (!hit) return text.length;
+      range.setEnd(hit.startContainer, hit.startOffset);
+    }
+    if (!content.contains(range.endContainer)) return text.length;
+    range.setStart(content, 0);
+    const prefix = range.toString();
+    if (content.textContent === text) return prefix.length;
+    // Inline marks hide delimiters. Locate the clicked run in cell source.
+    const runs = doc.createTreeWalker(content, 4 /* SHOW_TEXT */);
+    let offset = 0;
+    for (let run = runs.nextNode(); run; run = runs.nextNode()) {
+      const value = run.textContent || "";
+      const start = text.indexOf(value, offset);
+      if (start < 0) continue;
+      if (run === range.endContainer) return start + range.endOffset;
+      offset = start + value.length;
+    }
+    return text.length;
+  }
+  let observer: ResizeObserver | undefined;
+  function edit(row: number, col: number, event?: MouseEvent) {
     if (start() === null) return;
+    const td = rows[row].cells[col];
+    if (active?.input.parentElement === td) {
+      active.input.focus();
+      return;
+    }
+    const content = td.firstElementChild!;
+    const at = event?.detail
+      ? caret(content, event, data.rows[row][col].text)
+      : undefined;
     if (active) active.input.blur();
-    const td = table.rows[row].cells[col];
-    const input = doc.createElement("input");
+    const input = doc.createElement("textarea");
+    input.rows = 1;
+    // Older WebKit lacks field-sizing. Measure only the active cell.
+    const natural = doc.defaultView?.CSS?.supports("field-sizing", "content");
+    const fit = () => {
+      if (natural) return;
+      input.style.blockSize = "auto";
+      input.style.blockSize = input.scrollHeight + "px";
+    };
     input.className = "md-table-input";
     input.dir = "auto";
     input.setAttribute("aria-label", label(row, col));
     input.value = data.rows[row][col].text;
+    // Keep uniformly styled text and loaded pictures visible while exposing
+    // inline delimiters for editing. Pictures stay outside the text selection.
+    const preview = doc.createElement("div");
+    preview.className = "md-table-cell";
+    function decorate(rendered: Element | null) {
+      const run =
+        rendered?.childNodes.length === 1 && rendered.firstElementChild;
+      input.dataset.inline = run ? run.localName : "";
+      const images = rendered?.querySelectorAll("img");
+      if (images?.length) {
+        preview.replaceChildren(...images);
+        input.after(preview);
+      } else preview.remove();
+    }
     active = { row, col, input };
     pendingCell.delete(view);
     if (!input.value)
@@ -250,15 +407,40 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
     input.onselect = syncSelection;
     input.addEventListener("selectionchange", syncSelection);
     input.oninput = () => {
-      if (active?.input === input)
-        commit(tableCellChange(source, row, col, input.value));
+      // A Markdown table row occupies one physical line, including on paste.
+      if (input.value.includes("\n")) {
+        const before = (i: number) =>
+          input.value.slice(0, i).replace(/\n+/g, " ").length;
+        const a = before(input.selectionStart),
+          b = before(input.selectionEnd);
+        input.value = input.value.replace(/\n+/g, " ");
+        input.setSelectionRange(a, b);
+      }
+      if (active?.input !== input) return;
+      commit(tableCellChange(source, row, col, input.value));
+      if (!input.isConnected) return;
+      if (/[*_~`[<:]/.test(input.value)) {
+        // Parse only the active cell on each keystroke, in table context.
+        const cell = data.rows[row][col];
+        const text = "| " + source.slice(cell.from, cell.to) + " |\n| --- |";
+        const node = commentParser
+          .parse(text)
+          .topNode.getChild("Table")
+          ?.getChild("TableHeader")
+          ?.getChild("TableCell");
+        decorate(inlineContent(text, node ?? undefined, cell.text));
+      } else decorate(null);
+      fit();
       syncSelection();
     };
     input.onblur = () => {
       if (active?.input !== input) return;
       active = undefined;
+      observer?.disconnect();
+      preview.remove();
       render(row, col);
       direction();
+      if (sort) applyOrder();
       view.requestMeasure();
     };
     input.onkeydown = (event) => {
@@ -267,23 +449,50 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
       event.stopPropagation();
       if (event.isComposing) return;
       const n = data.widths.length;
-      const index = row * n + col + (event.shiftKey ? -1 : 1);
+      const index = order.indexOf(row) * n + col + (event.shiftKey ? -1 : 1);
       if (event.key === "Tab" && index >= 0 && index < data.rows.length * n) {
         event.preventDefault();
-        edit(Math.floor(index / n), index % n);
+        edit(order[Math.floor(index / n)], index % n);
       } else if (event.key === "Escape" || event.key === "Enter") {
         event.preventDefault();
+        input.blur();
         td.focus({ preventScroll: true });
       }
     };
-    td.firstChild!.replaceWith(input);
+    content.before(input);
+    decorate(content);
+    content.remove();
+    fit();
+    if (!natural && doc.defaultView?.ResizeObserver) {
+      let width = input.clientWidth;
+      observer = new doc.defaultView.ResizeObserver(() => {
+        if (width === input.clientWidth) return;
+        width = input.clientWidth;
+        fit();
+        view.requestMeasure();
+      });
+      observer.observe(input);
+    }
+    if (at === undefined) input.select();
+    else input.setSelectionRange(at, at);
     input.focus();
-    input.select();
     syncSelection();
     view.requestMeasure();
   }
+  // Keep the pressed cell under the pointer until click chooses its source
+  // row. Otherwise the current field blurs on mousedown and moves the target.
+  body.onmousedown = (event) => {
+    if (
+      sort &&
+      active &&
+      event.button === 0 &&
+      !(event.target as Element).closest("textarea,video")
+    )
+      event.preventDefault();
+  };
   data.rows.forEach((cells, row) => {
     const tr = (row ? body : head).insertRow();
+    rows.push(tr);
     cells.forEach((_, col) => {
       const td = doc.createElement(row ? "td" : "th");
       tr.append(td);
@@ -292,9 +501,11 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
       td.tabIndex = 0;
       td.onclick = (event) => {
         if (
-          !(event.target as Element).closest("a,video,input,.md-table-resize")
+          !(event.target as Element).closest(
+            "a,video,textarea,button,.md-table-resize",
+          )
         )
-          edit(row, col);
+          edit(row, col, event);
       };
       td.onkeydown = (event) => {
         if (
@@ -307,6 +518,7 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
       };
     });
   });
+  applyOrder();
   if (widget.editable) {
     const actions = doc.createElement("div");
     actions.className = "md-table-actions";
@@ -321,11 +533,12 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
         const next = commit(
           row ? appendTableRow(source) : appendTableColumn(source),
         );
-        const grid = next?.querySelector("table");
-        const cell = row
-          ? grid?.rows[grid.rows.length - 1].cells[0]
-          : grid?.rows[0].cells[data.widths.length];
-        cell?.click();
+        if (next)
+          sourceCell(
+            next,
+            row ? data.rows.length : 0,
+            row ? 0 : data.widths.length,
+          )?.click();
       };
       actions.append(button);
     }
@@ -344,15 +557,23 @@ function mount(wrap: HTMLElement, view: EditorView, widget: TableWidget) {
     },
   );
   return {
+    cell: (row: number, col: number): HTMLTableCellElement | undefined =>
+      rows[row]?.cells[col],
     cellOffset: (row: number, col: number): number | undefined =>
       data.rows[row]?.[col]?.from,
     dispose() {
+      observer?.disconnect();
       if (pendingCell.get(view)?.wrap === wrap) pendingCell.delete(view);
       dispose();
     },
     // Keep the native input mounted across keystrokes, including composition.
     // A conflicting edit ends this session before it can overwrite new text.
-    update(next: string) {
+    update(next: string, nextSort: TableSort) {
+      if (next === source && nextSort !== sort) {
+        sort = nextSort;
+        applyOrder();
+        return true;
+      }
       if (!active) return false;
       const parsed = parseMarkdownTable(next);
       if (

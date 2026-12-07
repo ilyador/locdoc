@@ -86,7 +86,7 @@ struct EditorGrid {
 
     func widths(page: CGFloat) -> [CGFloat] {
         let widths = separators.map { CGFloat($0.text.filter { $0 == "-" }.count) }
-        let scale = max(4, 72 / widths.min()!, page / widths.reduce(0, +))
+        let scale: CGFloat = widths.min()! >= 18 ? 4 : max(72 / widths.min()!, page / widths.reduce(0, +))
         return widths.map { $0 * scale }
     }
 
@@ -179,9 +179,195 @@ struct EditorGrid {
     }
 }
 
+// Keep inline delimiters and destinations outside the editable text. The
+// displayed runs stay stable during typing, including IME composition. The
+// normal Markdown parser renders newly typed formatting when editing ends.
+struct CellDraft {
+    private struct Part {
+        var text: String
+        let visible: Bool
+    }
+    private var parts: [Part]
+    var source: String { parts.map(\.text).joined() }
+    var text: String { parts.filter(\.visible).map(\.text).joined() }
+
+    init(_ source: String) {
+        if source.isEmpty {
+            parts = [Part(text: "", visible: true)]
+            return
+        }
+        let raw = source as NSString
+        var hidden = [NSRange]()
+        // Prefix ordinary prose so a cell starting with # or - stays inline.
+        for mark in (try? EditorMark.parse("x " + source)) ?? [] {
+            let a = mark.range.location - 2
+            let b = NSMaxRange(mark.range) - 2
+            guard a >= 0, b <= raw.length else { continue }
+            switch mark.kind {
+            case .italic, .bold, .strike, .code, .sub, .sup:
+                guard let n = Int(mark.value), b - a >= 2 * n else { continue }
+                hidden.append(NSRange(location: a, length: n))
+                hidden.append(NSRange(location: b - n, length: n))
+            case .link, .image:
+                let bracket = a + (mark.kind == .image ? 1 : 0)
+                guard bracket < b, raw.character(at: bracket) == 91 else { continue }
+                var depth = 1
+                var i = bracket + 1
+                while i < b {
+                    let unit = raw.character(at: i)
+                    if unit == 92 {
+                        i += 1
+                    } else if unit == 91 {
+                        depth += 1
+                    } else if unit == 93 {
+                        depth -= 1
+                        if depth == 0 {
+                            hidden.append(NSRange(location: a, length: bracket + 1 - a))
+                            hidden.append(NSRange(location: i, length: b - i))
+                            break
+                        }
+                    }
+                    i += 1
+                }
+            default: break
+            }
+        }
+        var cursor = 0
+        var pieces = [Part]()
+        for span in hidden.sorted(by: { $0.location < $1.location }) where span.location >= cursor {
+            if span.location > cursor {
+                pieces.append(
+                    Part(
+                        text: raw.substring(with: NSRange(location: cursor, length: span.location - cursor)),
+                        visible: true))
+            }
+            pieces.append(Part(text: raw.substring(with: span), visible: false))
+            cursor = NSMaxRange(span)
+        }
+        if cursor < raw.length || pieces.isEmpty {
+            pieces.append(Part(text: raw.substring(from: cursor), visible: true))
+        }
+        if !pieces.contains(where: \.visible) { pieces.append(Part(text: "", visible: true)) }
+        parts = pieces
+    }
+
+    func sourceOffset(_ offset: Int, trailing: Bool) -> Int {
+        var left = offset
+        var start = 0
+        var end = 0
+        for part in parts {
+            let length = part.text.utf16.count
+            if part.visible {
+                end = start + length
+                if left < length || (left == length && !trailing) { return start + left }
+                left -= length
+            }
+            start += length
+        }
+        return end
+    }
+
+    mutating func replace(with replacement: String, preferred: NSRange?) {
+        let previous = text
+        guard
+            let edit = EditorProjection().changedText(
+                in: previous, range: NSRange(location: 0, length: previous.utf16.count),
+                replacement: replacement, preferred: preferred)
+        else { return }
+        var cursor = 0
+        var inserted = false
+        for i in parts.indices where parts[i].visible {
+            let value = parts[i].text as NSString
+            let start = max(0, min(value.length, edit.range.location - cursor))
+            let end = max(start, min(value.length, NSMaxRange(edit.range) - cursor))
+            let insert =
+                !inserted && edit.range.location <= cursor + value.length
+                && (edit.range.length == 0 || end > start)
+            if insert || end > start {
+                parts[i].text = value.replacingCharacters(
+                    in: NSRange(location: start, length: end - start),
+                    with: insert ? edit.text : "")
+                inserted = inserted || insert
+            }
+            cursor += value.length
+        }
+    }
+}
+
+// The header stays first. Row IDs are always source indices, including for
+// equal values and empty cells. The view never submits a sort to the replica.
+struct TableSort: Equatable, Sendable {
+    private(set) var column: Int?
+    private(set) var descending = false
+
+    mutating func cycle(_ index: Int) {
+        if column != index {
+            column = index
+            descending = false
+        } else if !descending {
+            descending = true
+        } else {
+            column = nil
+            descending = false
+        }
+    }
+
+    func order(count: Int, cancellable: Bool = false, value: (Int, Int) -> String) -> [Int] {
+        guard let column, count > 1 else { return Array(0..<count) }
+        var filled = [(row: Int, text: String, number: Double?)]()
+        var empty = [Int]()
+        for row in 1..<count {
+            if cancellable, row.isMultiple(of: 1024), Task.isCancelled { return [] }
+            let text = value(row, column).trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty {
+                empty.append(row)
+            } else {
+                let number =
+                    text.utf8.allSatisfy { (48...57).contains($0) || $0 == 43 || $0 == 45 || $0 == 46 }
+                    ? Double(text) : nil
+                filled.append((row, text, number?.isFinite == true ? number : nil))
+            }
+        }
+        let locale = Locale.current
+        filled.sort { a, b in
+            let comparison: ComparisonResult
+            switch (a.number, b.number) {
+            case let (left?, right?):
+                comparison = left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
+            case (.some, nil): comparison = .orderedAscending
+            case (nil, .some): comparison = .orderedDescending
+            case (nil, nil):
+                comparison = a.text.compare(
+                    b.text, options: [.numeric, .caseInsensitive, .diacriticInsensitive], locale: locale)
+            }
+            if comparison == .orderedSame { return a.row < b.row }
+            return comparison == (descending ? .orderedDescending : .orderedAscending)
+        }
+        return [0] + filled.map(\.row) + empty
+    }
+}
+
+extension TableSort {
+    @MainActor func configure(_ button: UIButton, column index: Int, name: String) {
+        let selected = column == index
+        let symbol = selected ? (descending ? "arrow.down" : "arrow.up") : "arrow.up.arrow.down"
+        button.setImage(
+            UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
+            for: .normal)
+        button.tintColor = UIColor(selected ? LD.accent : LD.muted)
+        let label = name.isEmpty ? "column \(index + 1)" : name
+        button.accessibilityLabel =
+            selected && descending
+            ? "Restore original order" : "Sort \(label) " + (selected ? "descending" : "ascending")
+        button.accessibilityValue = selected ? (descending ? "Descending" : "Ascending") : nil
+        button.tag = index
+    }
+}
+
 @MainActor
 private final class ColumnHandle: UIControl {
     var change: ((CGFloat, Bool) -> Void)?
+    var outer = false
     lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     override var canBecomeFirstResponder: Bool { true }
     override var keyCommands: [UIKeyCommand]? {
@@ -210,7 +396,8 @@ private final class ColumnHandle: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        subviews.first?.frame = CGRect(x: bounds.midX - 1, y: 6, width: 2, height: bounds.height - 12)
+        subviews.first?.frame = CGRect(
+            x: outer ? bounds.maxX - 3 : bounds.midX - 1, y: 6, width: 2, height: bounds.height - 12)
     }
 
     @objc private func drag(_ gesture: UIPanGestureRecognizer) {
@@ -226,17 +413,23 @@ private final class ColumnHandle: UIControl {
 }
 
 @MainActor
-final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
+final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private weak var editor: UITextView?
     private weak var controls: EditorControls?
     private var cells = [[(UIButton, UILabel)]]()
     private var handles = [ColumnHandle]()
     private var actions = [UIButton]()
+    private var sortButtons = [UIButton]()
+    var sort = TableSort()
+    var onSort: ((TableSort) -> Void)?
+    private var order = [Int]()
     private(set) var slots = [EditorMark: UIView]()
     private var original = ""
     private var range = NSRange()
     private var widths = [CGFloat]()
-    private var field: UITextField?
+    private var field: UITextView?
+    private var draft = CellDraft("")
+    private var preferred: NSRange?
     private var acceptedValue = ""
     private var active: (row: Int, column: Int)?
     private var pending: (row: Int, column: Int)?
@@ -295,10 +488,13 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         widths = grid.widths(page: page)
         rebuilding = true
         defer { rebuilding = false }
+        if active == nil || order.count != grid.rows.count { order = orderedRows(grid) }
         large = grid.rows.count * widths.count > 1200
         var offset = contentOffset
         if let pending, large {
-            offset = CGPoint(x: widths.prefix(pending.column).reduce(0, +), y: CGFloat(pending.row) * rowHeight)
+            offset = CGPoint(
+                x: widths.prefix(pending.column).reduce(0, +),
+                y: CGFloat(order.firstIndex(of: pending.row) ?? pending.row) * rowHeight)
         }
         let maxX = max(0, widths.reduce(0, +) - view.bounds.width)
         offset.x = min(maxX, max(0, offset.x))
@@ -308,7 +504,9 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         let fullHeight = arrange(widths)
         let height = large ? min(fullHeight, 440) : fullHeight
         let width = min(view.bounds.width, contentSize.width)
-        frame = CGRect(x: (view.bounds.width - width) / 2, y: frame.minY, width: width, height: height)
+        frame = CGRect(
+            x: leading(width, in: view), y: frame.minY, width: width, height: height
+        )
         contentOffset = offset
         if let active, let field {
             if view.isEditable, let cell = button(active), value(active) == acceptedValue {
@@ -332,10 +530,12 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         if canvas.superview == nil { addSubview(canvas) }
         cells.removeAll()
         handles.removeAll()
+        sortButtons.removeAll()
         actions.removeAll()
         slots.removeAll()
         let font = (style.base[.font] as? UIFont) ?? .preferredFont(forTextStyle: .body)
-        for rowIndex in rowWindow {
+        for visual in rowWindow {
+            let rowIndex = order[visual]
             let row = rows[rowIndex]
             var items = [(UIButton, UILabel)]()
             for column in columnWindow {
@@ -347,6 +547,7 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
                     label.textAlignment = .left
                 }
                 label.numberOfLines = 0
+                label.lineBreakMode = .byWordWrapping
                 label.textColor = UIColor(LD.text)
                 let descriptor = rowIndex == 0 ? font.fontDescriptor.withSymbolicTraits(.traitBold) : nil
                 label.font = UIFont(descriptor: descriptor ?? font.fontDescriptor, size: font.pointSize * 0.9)
@@ -364,17 +565,24 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
                     render(cell.text, in: label, links: relevant.filter { $0.kind == .link })
                 }
                 button.tag = rowIndex * widths.count + column
-                button.accessibilityLabel = "Row \(rowIndex + 1), column \(column + 1), " + (label.text ?? "")
+                button.accessibilityLabel = "Row \(visual + 1), column \(column + 1), " + (label.text ?? "")
                 button.backgroundColor = UIColor(rowIndex == 0 ? LD.subtle : LD.surface)
                 button.layer.borderWidth = 0.5
                 button.layer.borderColor = UIColor(LD.line).resolvedColor(with: traitCollection).cgColor
                 if editable {
-                    button.addTarget(self, action: #selector(open(_:)), for: .touchUpInside)
+                    button.addTarget(self, action: #selector(tapped(_:event:)), for: .touchUpInside)
                 } else {
                     button.accessibilityTraits = .staticText
                 }
                 canvas.addSubview(button)
                 canvas.addSubview(label)
+                if rowIndex == 0 {
+                    let control = UIButton(type: .system)
+                    sort.configure(control, column: column, name: label.text ?? "")
+                    control.addTarget(self, action: #selector(sortColumn(_:)), for: .touchUpInside)
+                    canvas.addSubview(control)
+                    sortButtons.append(control)
+                }
                 items.append((button, label))
             }
             cells.append(items)
@@ -382,6 +590,7 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         if editable {
             for i in columnWindow where rowWindow.contains(0) {
                 let handle = ColumnHandle()
+                handle.outer = i == widths.count - 1
                 handle.accessibilityLabel = "Resize column \(i + 1)"
                 handle.change = { [weak self] delta, commit in self?.resize(i, delta: delta, commit: commit) }
                 panGestureRecognizer.require(toFail: handle.pan)
@@ -404,6 +613,37 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
                 canvas.addSubview(button)
             }
         }
+    }
+
+    private func orderedRows(_ grid: EditorGrid) -> [Int] {
+        if let column = sort.column, !grid.separators.indices.contains(column) {
+            sort = TableSort()
+            onSort?(sort)
+        }
+        return sort.order(count: grid.rows.count) { row, column in
+            guard grid.rows[row].indices.contains(column) else { return "" }
+            let text = grid.rows[row][column].text
+            guard text.contains(where: { "*_~[`".contains($0) }),
+                let parsed = try? AttributedString(
+                    markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            else { return text }
+            return String(parsed.characters)
+        }
+    }
+
+    @objc private func sortColumn(_ sender: UIButton) {
+        guard sortButtons.contains(sender), let rendered, let grid, grid.rows.count == order.count else { return }
+        finish()
+        sort.cycle(sender.tag)
+        onSort?(sort)
+        reorder(grid, rendered.style, rendered.marks, rendered.editable)
+    }
+
+    private func reorder(_ grid: EditorGrid, _ style: EditorStyle, _ inline: [EditorMark], _ editable: Bool) {
+        order = orderedRows(grid)
+        build(grid.rows, separators: grid.separators, style: style, inline: inline, editable: editable)
+        arrange(widths)
+        (editor?.delegate as? EditorSurface.Coordinator)?.schedule()
     }
 
     private static let destination = NSAttributedString.Key("locdoc.tableDestination")
@@ -471,7 +711,10 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
                 return
             }
         }
-        if let cell = cells.joined().first(where: { $0.1 === label }) { open(cell.0) }
+        if let cell = cells.joined().first(where: { $0.1 === label }) {
+            open(cell.0)
+            if let field { placeCaret(gesture.location(in: field)) }
+        }
     }
 
     @discardableResult private func arrange(_ sizes: [CGFloat]) -> CGFloat {
@@ -479,21 +722,27 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         let total = sizes.reduce(0, +)
         for row in cells {
             var x = sizes.prefix(columnWindow.lowerBound).reduce(0, +)
-            var height: CGFloat = large ? rowHeight : 46
+            let header = y == 0
+            let compact = header && sizes.allSatisfy { $0 >= 144 }
+            let extra: CGFloat = header && !compact ? 44 : 0
+            var height: CGFloat = large ? rowHeight : 46 + extra
             for (j, cell) in row.enumerated() {
                 let i = j + columnWindow.lowerBound
-                let width = sizes[i] - 26
+                let reserve: CGFloat = compact ? (handles.isEmpty ? 38 : (i == sizes.count - 1 ? 78 : 58)) : 0
+                let width = sizes[i] - 26 - reserve
                 var top: CGFloat = 9
                 let images = cell.0.subviews.filter { $0 is TableImageSlot }
                 for slot in images {
-                    let limit = large ? max(1, 108 / CGFloat(images.count) - 6) : 148
+                    let limit = large ? max(1, (108 - extra) / CGFloat(images.count) - 6) : 148
                     slot.frame = CGRect(x: 13, y: top, width: width, height: min(limit, width))
                     top += slot.bounds.height + 6
                 }
-                let natural = cell.1.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-                let h = large ? max(0, min(natural, rowHeight - top - 9)) : natural
+                let size = CGSize(width: width, height: .greatestFiniteMagnitude)
+                let editing = active.map { $0.row * widths.count + $0.column == cell.0.tag } ?? false
+                let natural = editing ? (field?.sizeThatFits(size).height ?? 0) : cell.1.sizeThatFits(size).height
+                let h = large ? max(0, min(natural, rowHeight - top - 9 - extra)) : natural
                 cell.1.frame = CGRect(x: x + 13, y: y + top, width: width, height: h)
-                if !large { height = max(height, top + h + 9) }
+                if !large { height = max(height, top + h + 9 + extra) }
                 x += sizes[i]
                 if y == 0, handles.indices.contains(j) {
                     handles[j].frame = CGRect(x: x - (i == sizes.count - 1 ? 44 : 22), y: 0, width: 44, height: 46)
@@ -504,10 +753,24 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
                 cell.0.frame = CGRect(
                     x: cell.1.frame.minX - 13, y: y, width: sizes[i + columnWindow.lowerBound], height: height)
             }
+            if header {
+                for (index, button) in sortButtons.enumerated() {
+                    let frame = row[index].0.frame
+                    let inset: CGFloat =
+                        handles.isEmpty ? 0 : (index + columnWindow.lowerBound == sizes.count - 1 ? 44 : 22)
+                    button.frame = CGRect(
+                        x: frame.maxX - 44 - (compact ? inset : 0), y: compact ? 1 : frame.maxY - 44, width: 44,
+                        height: 44)
+                }
+            }
             y += height
         }
         if large { y = CGFloat(grid?.rows.count ?? 0) * rowHeight }
-        for button in actions { button.frame = CGRect(x: 0, y: y, width: button.sizeThatFits(.zero).width, height: 44) }
+        var actionX = bounds.minX
+        for button in actions {
+            button.frame = CGRect(x: actionX, y: y, width: button.sizeThatFits(.zero).width, height: 44)
+            actionX += button.frame.width
+        }
         if !actions.isEmpty { y += 44 }
         canvas.frame = CGRect(x: 0, y: 0, width: total, height: y)
         contentSize = canvas.bounds.size
@@ -516,7 +779,9 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if large, !rebuilding, let grid, let rendered, widths.count == grid.separators.count {
+        if large, !rebuilding, let grid, let rendered, widths.count == grid.separators.count,
+            order.count == grid.rows.count
+        {
             let (rows, columns) = visibleCells(contentOffset, width: bounds.width, rows: grid.rows.count)
             if rows != rowWindow || columns != columnWindow {
                 rebuilding = true
@@ -545,19 +810,32 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         return editor
     }
 
+    // Start at the text margin. After using half the trailing gutter, let
+    // both margins shrink until the table reaches the edges of the pane.
+    private func leading(_ width: CGFloat, in view: UITextView) -> CGFloat {
+        let gutter = view.textContainerInset.left
+        let threshold = view.bounds.width - view.textContainerInset.right - gutter / 2
+        return gutter - min(gutter, max(0, (width - threshold) * 2 / 3))
+    }
+
     private func resize(_ i: Int, delta: CGFloat, commit: Bool) {
         guard let editor = current, let controls, let grid else { return }
-        var next = widths
-        let borrowed = widths.indices.contains(i + 1) ? widths[i + 1] - 72 : 0
-        let gutter = max(0, (editor.bounds.width - widths.reduce(0, +)) / 2)
-        let change = max(72 - widths[i], delta + min(gutter, max(0, delta - borrowed)))
-        next[i] += change
-        if widths.indices.contains(i + 1) { next[i + 1] = max(72, widths[i + 1] - change) }
-        if !commit {
-            arrange(next)
-            return
+        // Invert that shift so the dragged edge travels with the finger.
+        let gutter = editor.textContainerInset.left
+        let threshold = editor.bounds.width - editor.textContainerInset.right - gutter / 2
+        let total = widths.reduce(0, +)
+        let edge = total + leading(total, in: editor) - gutter + delta
+        let growth = edge + min(gutter, max(0, 2 * (edge - threshold))) - total
+        // Snap to the same four-point increments stored in the divider.
+        let next = widths.indices.map { index in
+            max(72, ((widths[index] + (index == i ? growth : 0)) / 4).rounded() * 4)
         }
-        arrange(widths)
+        arrange(commit ? widths : next)
+        let width = min(editor.bounds.width, contentSize.width)
+        frame = CGRect(
+            x: leading(width, in: editor), y: frame.minY, width: width,
+            height: frame.height)
+        if !commit { return }
         guard next != widths,
             let command = grid.resized(next, map: controls.projection, selection: editor.selectedRange)
         else { return }
@@ -565,8 +843,10 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
     }
 
     private func button(_ position: (row: Int, column: Int)) -> UIButton? {
-        guard rowWindow.contains(position.row), columnWindow.contains(position.column) else { return nil }
-        return cells[position.row - rowWindow.lowerBound][position.column - columnWindow.lowerBound].0
+        guard let visual = order.firstIndex(of: position.row), rowWindow.contains(visual),
+            columnWindow.contains(position.column)
+        else { return nil }
+        return cells[visual - rowWindow.lowerBound][position.column - columnWindow.lowerBound].0
     }
 
     private func value(_ position: (row: Int, column: Int)) -> String {
@@ -576,36 +856,72 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         return grid.rows[position.row][position.column].text
     }
 
-    private func place(_ field: UITextField, over cell: UIButton) {
-        field.frame = cell.frame
+    private func place(_ field: UITextView, over cell: UIButton) {
+        guard let active, let visual = order.firstIndex(of: active.row), rowWindow.contains(visual),
+            columnWindow.contains(active.column)
+        else { return }
+        let label = cells[visual - rowWindow.lowerBound][active.column - columnWindow.lowerBound].1
+        label.isHidden = true
+        cell.layer.borderWidth = 1
+        cell.layer.borderColor = UIColor(LD.accent).resolvedColor(with: traitCollection).cgColor
+        field.frame = CGRect(
+            x: label.frame.minX, y: label.frame.minY, width: label.frame.width,
+            height: max(26, label.frame.height))
+        field.isScrollEnabled = large
         bringSubviewToFront(field)
     }
 
-    @objc private func open(_ sender: UIButton) {
+    @objc private func tapped(_ sender: UIButton, event: UIEvent?) {
+        open(sender)
+        if let field, let touch = event?.allTouches?.first { placeCaret(touch.location(in: field)) }
+    }
+
+    private func placeCaret(_ point: CGPoint) {
+        guard let field, let position = field.closestPosition(to: point) else { return }
+        field.selectedTextRange = field.textRange(from: position, to: position)
+        syncSelection()
+    }
+
+    private func open(_ sender: UIButton) {
         guard current != nil else { return }
         finish()
         let position = (row: sender.tag / widths.count, column: sender.tag % widths.count)
-        guard button(position) === sender else { return }
-        let label = cells[position.row - rowWindow.lowerBound][position.column - columnWindow.lowerBound].1
-        let field = UITextField()
+        guard button(position) === sender, let visual = order.firstIndex(of: position.row) else { return }
+        let label = cells[visual - rowWindow.lowerBound][position.column - columnWindow.lowerBound].1
+        let field = UITextView(usingTextLayoutManager: false)
         acceptedValue = value(position)
-        field.text = acceptedValue
+        draft = CellDraft(acceptedValue)
+        preferred = nil
+        field.textContainerInset = .zero
+        field.textContainer.lineFragmentPadding = 0
+        field.backgroundColor = .clear
+        field.tintColor = UIColor(LD.accent)
+        field.isScrollEnabled = large
+        field.allowsEditingTextAttributes = false
         field.textColor = UIColor(LD.text)
         field.font = label.font
         field.textAlignment = label.textAlignment
-        field.backgroundColor = UIColor(LD.surface)
-        field.layer.borderWidth = 1.5
-        field.layer.borderColor = UIColor(LD.accent).resolvedColor(with: traitCollection).cgColor
-        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
-        field.leftViewMode = .always
-        field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
-        field.rightViewMode = .always
-        field.accessibilityLabel = "Row \(position.row + 1), column \(position.column + 1)"
+        if let styled = label.attributedText, styled.string.utf8.elementsEqual(draft.text.utf8), styled.length > 0 {
+            // UILabel adds a truncating paragraph style even to plain text.
+            // Carry its typography into TextKit without inheriting truncation.
+            let wrapped = NSMutableAttributedString(attributedString: styled)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = label.textAlignment
+            paragraph.lineBreakMode = .byWordWrapping
+            if let existing = styled.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle {
+                paragraph.lineSpacing = existing.lineSpacing
+            }
+            wrapped.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: wrapped.length))
+            field.attributedText = wrapped
+        } else {
+            field.text = draft.text
+        }
+        field.selectedRange = NSRange(location: field.textStorage.length, length: 0)
+        field.accessibilityLabel = "Row \(visual + 1), column \(position.column + 1)"
         field.returnKeyType = .done
         field.smartQuotesType = .no
         field.smartDashesType = .no
         field.delegate = self
-        field.addTarget(self, action: #selector(changed(_:)), for: .editingChanged)
         active = position
         self.field = field
         addSubview(field)
@@ -620,7 +936,7 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
 
     // Keep link, formatting and attachment tools anchored in the cell even
     // when the keyboard belongs to the field instead of the document.
-    func textFieldDidChangeSelection(_ textField: UITextField) { syncSelection() }
+    func textViewDidChangeSelection(_ textView: UITextView) { syncSelection() }
 
     private func syncSelection() {
         guard let field, let active, let grid, let editor = current, let selected = field.selectedTextRange,
@@ -628,8 +944,9 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
         else { return }
         let cell = grid.rows[active.row][active.column]
         let raw = editor.textStorage.mutableString
-        func offset(_ point: UITextPosition) -> Int {
-            let target = field.offset(from: field.beginningOfDocument, to: point)
+        func offset(_ point: UITextPosition, trailing: Bool) -> Int {
+            let target = draft.sourceOffset(
+                field.offset(from: field.beginningOfDocument, to: point), trailing: trailing)
             var i = cell.offset
             for _ in 0..<target where i < cell.offset + cell.length {
                 if raw.character(at: i) == 92 && i + 1 < cell.offset + cell.length && raw.character(at: i + 1) == 124 {
@@ -639,30 +956,54 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
             }
             return i
         }
-        let start = offset(selected.start)
-        editor.selectedRange = NSRange(location: start, length: max(0, offset(selected.end) - start))
+        let start = offset(selected.start, trailing: true)
+        editor.selectedRange = NSRange(location: start, length: max(0, offset(selected.end, trailing: false) - start))
     }
 
     private func finish() {
         let old = field
+        if let active, let cell = button(active), let visual = order.firstIndex(of: active.row) {
+            cells[visual - rowWindow.lowerBound][active.column - columnWindow.lowerBound].1.isHidden = false
+            cell.layer.borderWidth = 0.5
+            cell.layer.borderColor = UIColor(LD.line).resolvedColor(with: traitCollection).cgColor
+        }
         active = nil
         field = nil
         old?.resignFirstResponder()
         old?.removeFromSuperview()
+        // An edited sort key must not move the field out from under the
+        // keyboard. Reapply the order once editing actually leaves the grid.
+        if old != nil && sort.column != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, active == nil, let grid, let rendered, current != nil,
+                    order.count == grid.rows.count, widths.count == grid.separators.count
+                else { return }
+                reorder(grid, rendered.style, rendered.marks, rendered.editable)
+            }
+        }
     }
 
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.resignFirstResponder()
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard textView === field, current != nil else { return false }
+        if text == "\n" {
+            textView.resignFirstResponder()
+            return false
+        }
+        preferred = range
+        if text.rangeOfCharacter(from: .newlines) != nil {
+            textView.insertText(text.components(separatedBy: .newlines).joined(separator: " "))
+            return false
+        }
         return true
     }
 
-    func textFieldDidEndEditing(_ textField: UITextField) {
-        guard field === textField else { return }
-        changed(textField)
+    func textViewDidEndEditing(_ textView: UITextView) {
+        guard field === textView else { return }
+        textViewDidChange(textView)
         finish()
     }
 
-    @objc private func changed(_ sender: UITextField) {
+    func textViewDidChange(_ sender: UITextView) {
         guard field === sender, sender.markedTextRange == nil, let active else { return }
         guard let editor = current, let grid, grid.rows.indices.contains(active.row),
             grid.separators.indices.contains(active.column)
@@ -670,8 +1011,15 @@ final class EditorTablePreview: UIScrollView, UITextFieldDelegate {
             finish()
             return
         }
+        guard !draft.text.utf8.elementsEqual(sender.text.utf8) else {
+            preferred = nil
+            return
+        }
+        draft.replace(with: sender.text ?? "", preferred: preferred)
+        preferred = nil
         let edits = grid.edit(
-            row: active.row, column: active.column, value: sender.text ?? "",
+            row: active.row, column: active.column,
+            value: draft.text.isEmpty && !draft.source.contains("![") ? "" : draft.source,
             source: editor.textStorage.mutableString)
         if !edits.isEmpty && !apply(edits) {
             finish()

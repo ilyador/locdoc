@@ -397,6 +397,11 @@ const markdownChecks: Record<string, (source: string) => void> = {
         ["Tea", "Cups", "Green", "2"],
       );
       assert.equal(cells[1].style.textAlign, "right", "--: aligns right");
+      const sort = cells[1].querySelector("button")!;
+      for (const direction of ["ascending", "descending", null]) {
+        fireEvent.click(sort);
+        assert.equal(cells[1].getAttribute("aria-sort"), direction);
+      }
     }),
   "---": (source) => {
     rendered(`Text\n\n${source}`, "markdown", (view) =>

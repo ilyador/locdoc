@@ -26,6 +26,7 @@ final class EditorMedia {
     var showingTables: Bool { !tables.isEmpty }
     private var tables: [EditorMark: EditorTablePreview] = [:]
     private var csv = [EditorMark: CSVPreview]()
+    private var sorts = [EditorMark: TableSort]()
     private var boxes: [TaskButton] = []
     private var version = -1
     private var token: String?
@@ -74,6 +75,11 @@ final class EditorMedia {
 
     func moved(_ edit: TextEdit) {
         marks.move(edit, editingTableAt: controls.editingTableAt)
+        var movedSorts = [EditorMark: TableSort]()
+        for (mark, sort) in sorts {
+            if let next = mark.moving(by: edit, editingTableAt: controls.editingTableAt) { movedSorts[next] = sort }
+        }
+        sorts = movedSorts
         let mounted = tables
         tables.removeAll(keepingCapacity: true)
         for (mark, table) in mounted {
@@ -116,7 +122,14 @@ final class EditorMedia {
         {
             storage.setAttributes(style.base, range: mark.range)
             let table = mounted.removeValue(forKey: mark.range.location) ?? EditorTablePreview()
-            if table.superview == nil { view.addSubview(table) }
+            if table.superview == nil {
+                table.sort = sorts[mark] ?? TableSort()
+                view.addSubview(table)
+            }
+            table.onSort = { [weak self, weak table] sort in
+                guard let self, let table, let mark = tables.first(where: { $0.value === table })?.key else { return }
+                sorts[mark] = sort.column == nil ? nil : sort
+            }
             guard
                 table.update(
                     view, mark: mark, style: style, controls: controls,
@@ -195,6 +208,8 @@ final class EditorMedia {
         for mark in csvMarks where NSMaxRange(mark.range) <= view.textStorage.length {
             let preview = oldCSV.removeValue(forKey: mark) ?? CSVPreview()
             if preview.superview == nil {
+                preview.sort = sorts[mark] ?? TableSort()
+                preview.onSort = { [weak self] sort in self?.sorts[mark] = sort.column == nil ? nil : sort }
                 view.addSubview(preview)
                 preview.load(api, cache, session.id, mark.value, token, controls)
             }
@@ -440,7 +455,46 @@ final class CSVPreview: UIScrollView {
     private var grid: CSVGrid?
     private var cells = [UILabel]()
     private let status = UILabel()
-    deinit { work?.cancel() }
+    var sort = TableSort()
+    var onSort: ((TableSort) -> Void)?
+    private var order: [Int]?
+    private var sorting: Task<Void, Never>?
+    private var generation = 0
+    private var sortButtons = [UIButton]()
+    deinit {
+        work?.cancel()
+        sorting?.cancel()
+    }
+
+    @objc private func sortColumn(_ sender: UIButton) {
+        sort.cycle(sender.tag)
+        onSort?(sort)
+        reorder()
+    }
+
+    private func reorder() {
+        sorting?.cancel()
+        generation += 1
+        setNeedsLayout()
+        guard let grid, let column = sort.column, column < grid.columns else {
+            order = nil
+            sort = TableSort()
+            return
+        }
+        let request = generation
+        let choice = sort
+        sorting = Task.detached(priority: .userInitiated) { [weak self] in
+            let order = choice.order(count: grid.count, cancellable: true) { grid[$0, $1] }
+            guard !Task.isCancelled else { return }
+            await self?.show(order, request: request)
+        }
+    }
+
+    private func show(_ rows: [Int], request: Int) {
+        guard generation == request, rows.count == grid?.count else { return }
+        order = rows
+        setNeedsLayout()
+    }
 
     func load(
         _ api: API, _ cache: EditorCache, _ id: String, _ path: String, _ token: String?, _ controls: EditorControls
@@ -456,11 +510,16 @@ final class CSVPreview: UIScrollView {
                 let grid = try await Task.detached(priority: .utility) { try CSVGrid(Data(contentsOf: file)) }.value
                 guard let self, !Task.isCancelled else { return }
                 self.file = file
-                self.grid = grid
-                status.text = grid.count == 0 ? "Empty CSV" : nil
-                setNeedsLayout()
+                display(grid)
             } catch { self?.status.text = "CSV unavailable" }
         }
+    }
+
+    func display(_ grid: CSVGrid) {
+        self.grid = grid
+        order = nil
+        status.text = grid.count == 0 ? "Empty CSV" : nil
+        reorder()
     }
 
     func open() { if let file { controls?.preview = file } }
@@ -478,6 +537,7 @@ final class CSVPreview: UIScrollView {
         let first = max(0, min(grid.count, Int(bounds.minY / height)))
         let column = max(0, min(grid.columns, Int((bounds.minX - left) / width)))
         var index = 0
+        var headers = 0
         for row in first..<min(grid.count, first + Int(bounds.height / height) + 2) {
             for col in column..<min(grid.columns, column + Int(bounds.width / width) + 2) {
                 if index == cells.count {
@@ -492,16 +552,34 @@ final class CSVPreview: UIScrollView {
                 label.backgroundColor = UIColor(row == 0 ? LD.subtle : LD.surface)
                 label.layer.borderColor = UIColor(LD.line).resolvedColor(with: traitCollection).cgColor
                 label.font = .systemFont(ofSize: 15, weight: row == 0 ? .semibold : .regular)
-                label.text = grid[row, col]
+                label.text = grid[order?[row] ?? row, col]
+                (label as? CSVLabel)?.header = row == 0
                 label.frame = CGRect(
                     x: left + CGFloat(col) * width, y: CGFloat(row) * height, width: width, height: height)
+                if row == 0 {
+                    if headers == sortButtons.count {
+                        let button = UIButton(type: .system)
+                        button.addTarget(self, action: #selector(sortColumn(_:)), for: .touchUpInside)
+                        sortButtons.append(button)
+                        addSubview(button)
+                    }
+                    let button = sortButtons[headers]
+                    sort.configure(button, column: col, name: label.text ?? "")
+                    button.frame = CGRect(x: label.frame.maxX - 44, y: label.frame.midY - 22, width: 44, height: 44)
+                    bringSubviewToFront(button)
+                    headers += 1
+                }
                 index += 1
             }
         }
+        while sortButtons.count > headers { sortButtons.removeLast().removeFromSuperview() }
         while cells.count > index { cells.removeLast().removeFromSuperview() }
     }
 
     private final class CSVLabel: UILabel {
-        override func drawText(in rect: CGRect) { super.drawText(in: rect.insetBy(dx: 12, dy: 6)) }
+        var header = false
+        override func drawText(in rect: CGRect) {
+            super.drawText(in: rect.inset(by: UIEdgeInsets(top: 6, left: 12, bottom: 6, right: header ? 44 : 12)))
+        }
     }
 }

@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { startCompletion } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
-import { prepareTableSelection } from "./markdown-table-widget";
+import { prepareTableSelection, sourceCell } from "./markdown-table-widget";
 import { syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import {
@@ -103,9 +103,7 @@ export function insertDocumentLink(
         ".md-table-preview",
       )) {
         if (v.posAtDOM(wrap) === table.from)
-          return wrap.querySelector("table")?.rows[cell.row]?.cells[
-            cell.column
-          ];
+          return sourceCell(wrap, cell.row, cell.column);
       }
     }
     return;

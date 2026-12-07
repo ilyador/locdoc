@@ -4,15 +4,31 @@ import {
   tableWidthUnit,
 } from "./markdown-table";
 
-// An internal divider first borrows space from the next column. Once that
-// column reaches its minimum, or on the outer edge, the table itself grows.
+// Move only this divider's column. Snap the preview to the same four-pixel
+// steps stored in Markdown so releasing the pointer doesn't shift the grid.
 function resized(widths: number[], index: number, delta: number) {
-  const next = widths.slice();
-  const change = Math.max(tableColumnMinimum - widths[index], delta);
-  next[index] += change;
-  if (index + 1 < next.length)
-    next[index + 1] = Math.max(tableColumnMinimum, next[index + 1] - change);
-  return next;
+  return widths.map((width, i) =>
+    Math.max(
+      tableColumnMinimum,
+      Math.round((width + (index === i ? delta : 0)) / tableWidthUnit) *
+        tableWidthUnit,
+    ),
+  );
+}
+
+// Invert the gutter transition in style.css. While the grid uses both
+// gutters, two of every three extra pixels move its origin. Add those pixels
+// to the dragged column so the divider stays under the pointer.
+function dragDistance(wrap: HTMLElement, width: number) {
+  const page = wrap.parentElement?.clientWidth ?? 0;
+  const pane = wrap.closest<HTMLElement>(".writing-pane")?.clientWidth ?? page;
+  const gutter = Math.max(0, (pane - page) / 2);
+  const threshold = page + gutter / 2;
+  const shift = Math.min(gutter, Math.max(0, ((width - threshold) * 2) / 3));
+  return (movement: number) =>
+    movement -
+    shift +
+    Math.min(gutter, Math.max(0, 2 * (width - shift + movement - threshold)));
 }
 
 export function setupTableLayout(
@@ -35,6 +51,12 @@ export function setupTableLayout(
     // Preserve every column's minimum even for hand-written, uneven dashes.
     const minimum = total * Math.max(unit, tableColumnMinimum / narrowest);
     wrap.style.setProperty("--table-min", `${minimum}px`);
+    // A manual resize gives every column a full pixel width. Short Markdown
+    // separators still describe proportions that stretch to the text width.
+    wrap.classList.toggle(
+      "has-column-widths",
+      narrowest * unit >= tableColumnMinimum,
+    );
     columns.forEach(
       (col, index) => (col.style.width = `${(100 * widths[index]) / total}%`),
     );
@@ -53,7 +75,7 @@ export function setupTableLayout(
     x: number;
     startX: number;
     startScroll: number;
-    gutter: number;
+    distance: (movement: number) => number;
     widths: number[];
     next: number[];
   } | null = null;
@@ -68,8 +90,7 @@ export function setupTableLayout(
     wrap.classList.remove("is-resizing");
     if (last.handle.hasPointerCapture?.(last.pointer))
       last.handle.releasePointerCapture(last.pointer);
-    if (save && isCurrent() && last.next.some((n, i) => n !== last.widths[i]))
-      commit(last.next);
+    if (save && isCurrent() && last.next !== last.widths) commit(last.next);
     else {
       apply(data.widths, tableWidthUnit);
       scroll.scrollLeft = last.startScroll;
@@ -78,14 +99,13 @@ export function setupTableLayout(
 
   function preview() {
     if (!drag) return;
-    const delta = drag.x - drag.startX;
-    const movement = sign() * delta;
-    const borrowed =
-      (drag.widths[drag.index + 1] ?? tableColumnMinimum) - tableColumnMinimum;
-    // While centered, each extra pixel on the trailing edge also pushes the
-    // leading edge out by one. Account for that until the gutter is gone.
-    const expansion = Math.min(drag.gutter, Math.max(0, movement - borrowed));
-    drag.next = resized(drag.widths, drag.index, movement + expansion);
+    const movement = sign() * (drag.x - drag.startX);
+    if (!movement) {
+      drag.next = drag.widths;
+      apply(data.widths, tableWidthUnit);
+      return;
+    }
+    drag.next = resized(drag.widths, drag.index, drag.distance(movement));
     apply(drag.next, 1);
   }
 
@@ -102,10 +122,9 @@ export function setupTableLayout(
     if (!step) return;
     const before = scroll.scrollLeft;
     // A finger can reach the pane edge before there is anything to scroll.
-    // Make room for the first pan when pulling the outer edge outward.
+    // Make room for the first pan when pulling a divider outward.
     if (
       step * sign() > 0 &&
-      drag.index === columns.length - 1 &&
       (drag.x - drag.startX) * sign() > 0 &&
       scroll.scrollWidth <= scroll.clientWidth
     ) {
@@ -141,7 +160,6 @@ export function setupTableLayout(
       event.preventDefault();
       event.stopPropagation();
       const start = widths();
-      const pane = wrap.closest<HTMLElement>(".writing-pane");
       drag = {
         handle,
         index,
@@ -149,9 +167,7 @@ export function setupTableLayout(
         x: event.clientX,
         startX: event.clientX,
         startScroll: scroll.scrollLeft,
-        gutter: pane
-          ? Math.max(0, (pane.clientWidth - scroll.clientWidth) / 2)
-          : 0,
+        distance: dragDistance(wrap, table.getBoundingClientRect().width),
         widths: start,
         next: start,
       };

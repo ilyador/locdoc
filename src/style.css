@@ -2129,14 +2129,24 @@ button:hover {
   font-size: var(--ui-body-size);
   color: var(--muted);
 }
-/* Center the table on the text column until it fills the writing pane.
-   Only its grid scrolls beyond that point. Other preview surfaces stay local. */
+/* Start at the text edge. Halfway through the far gutter, use both gutters
+   until the pane is full. Keep dragDistance in table-layout.ts in sync. */
 .md-table-preview {
   --table-window: min(max(100%, var(--table-min)), var(--table-space, 100%));
+  --table-gutter: max(0px, calc((var(--table-space, 100%) - 100%) / 2));
+  --table-start: clamp(
+    calc(0px - var(--table-gutter)),
+    calc((100% + var(--table-gutter) / 2 - var(--table-window)) * 2 / 3),
+    0px
+  );
   inline-size: var(--table-window);
-  margin-inline: calc((100% - var(--table-window)) / 2);
+  margin-inline: var(--table-start)
+    calc(100% - var(--table-window) - var(--table-start));
   padding-block: 14px 20px;
   cursor: auto;
+}
+.md-table-preview.has-column-widths {
+  --table-window: min(var(--table-min), var(--table-space, 100%));
 }
 /* Classic scrollbars otherwise count toward cqi and clip the first column. */
 .writing-pane:has(.document-canvas .md-table-preview) {
@@ -2196,6 +2206,73 @@ button:hover {
   background: var(--subtle);
   font-weight: var(--weight-semibold);
 }
+/* Let the button wrap below short columns before it crowds the heading.
+   Both controls keep their own hit area clear of the divider. */
+.md-table-preview th:has(.md-table-sort) {
+  --sort-size: 32px;
+  --sort-inset: 14px;
+}
+.md-table-preview th:has(.md-table-sort) :is(.md-table-cell, .md-table-input) {
+  display: inline-block;
+  vertical-align: top;
+  inline-size: max(
+    min(7em, 100%),
+    calc(100% - var(--sort-size) - var(--sort-inset))
+  );
+}
+.md-table-sort {
+  display: inline-grid;
+  vertical-align: top;
+  place-content: center;
+  gap: 2px;
+  inline-size: var(--sort-size);
+  block-size: var(--sort-size);
+  margin-block: calc((46px - var(--sort-size)) / 2);
+  margin-inline-end: min(var(--sort-inset), 100% - var(--sort-size));
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.md-table-preview th:has(.md-table-sort) .md-table-resize {
+  inset-block-end: auto;
+  block-size: 46px;
+}
+.md-table-sort::before,
+.md-table-sort::after {
+  content: "";
+  inline-size: 7px;
+  block-size: 7px;
+  box-sizing: border-box;
+  direction: ltr;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.md-table-sort::after {
+  transform: rotate(135deg);
+}
+th[aria-sort] .md-table-sort {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+th[aria-sort="ascending"] .md-table-sort::after,
+th[aria-sort="descending"] .md-table-sort::before {
+  display: none;
+}
+.md-table-sort:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  th[aria-sort] .md-table-sort:hover {
+    background: var(--primary);
+  }
+}
+@media (pointer: coarse) {
+  .md-table-preview th:has(.md-table-sort) {
+    --sort-size: 44px;
+    --sort-inset: 32px;
+  }
+}
 .md-table-preview :is(th, td)[tabindex] {
   cursor: text;
 }
@@ -2218,14 +2295,47 @@ button:hover {
   vertical-align: middle;
 }
 .md-table-input {
+  appearance: none;
   margin: 0;
   border: 0;
   border-radius: 0;
-  background: var(--surface);
+  background: transparent;
+  color: inherit;
+  letter-spacing: inherit;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
   caret-color: var(--accent);
 }
+.md-table-input[data-inline="strong"] {
+  font-weight: var(--weight-bold);
+}
+.md-table-input[data-inline="em"] {
+  font-style: italic;
+}
+.md-table-input[data-inline="code"] {
+  font-family: var(--code-font);
+  color: var(--syntax-code);
+}
+.md-table-input[data-inline="s"] {
+  color: var(--syntax-delete);
+  text-decoration: line-through;
+}
+.md-table-input[data-inline="a"] {
+  color: var(--syntax-teal);
+}
 .md-table-input:focus {
-  outline-offset: -2px;
+  outline: none;
+}
+.md-table-preview :is(th, td):has(.md-table-input:focus) {
+  box-shadow: inset 0 -2px var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+@media (forced-colors: active) {
+  .md-table-input:focus {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .md-table-preview :is(th, td):focus-visible {
   outline: 2px solid var(--accent);
@@ -2273,9 +2383,6 @@ button:hover {
   .md-table-actions button {
     min-block-size: 44px;
     padding-inline: 14px;
-  }
-  .md-table-input {
-    font-size: max(16px, 0.9em);
   }
   .md-table-resize {
     inline-size: 32px;

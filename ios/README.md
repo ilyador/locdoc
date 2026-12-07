@@ -8,7 +8,9 @@ The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixb
 
 ## Markdown tables
 
-Tap a cell to edit it. Links and local images render when you leave the cell. Drag a header divider to resize, swipe sideways to reach wider columns, and use **+ Row** or **+ Column** below the table to extend it. The document stays ordinary Markdown.
+Tap a cell to edit its text in place. Long text wraps as you type. Drag a header divider to widen a column and push the following columns to the right, swipe sideways to reach wider columns, and use **+ Row** or **+ Column** below the table to extend it. The document stays ordinary Markdown.
+
+Tap a header’s sort arrows in a Markdown table or CSV preview to cycle through ascending, descending and original order. Empty cells stay last while sorted. Sorting changes only your view. Edits still go to the original row.
 
 Put `[Budget](budget.csv)` or `![Budget](budget.csv)` on its own line for a read-only preview of a relative UTF-8 CSV file up to 5 MB. Scroll within the preview and tap the label to open the file. Share lists files that link visitors cannot see.
 
