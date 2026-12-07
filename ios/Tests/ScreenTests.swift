@@ -241,7 +241,8 @@ final class ScreenTests: XCTestCase {
         }
         let view = try XCTUnwrap(editor(in: window))
         XCTAssertEqual(view.text, source)
-        XCTAssertTrue(view.isEditable)
+        XCTAssertFalse(view.isEditable)
+        XCTAssertTrue(view.isSelectable)
         let heading = (source as NSString).range(of: "Field notes")
         let headingFont = try XCTUnwrap(
             view.textStorage.attribute(.font, at: heading.location, effectiveRange: nil) as? UIFont)
@@ -276,6 +277,12 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(view.isFirstResponder)
         XCTAssertEqual(view.text, source)
 
+        let coordinator = try XCTUnwrap(view.delegate as? EditorSurface.Coordinator)
+        let controls = coordinator.controls
+        let position = view.contentOffset.y
+        controls.setEditing(true)
+        XCTAssertTrue(view.isEditable)
+        XCTAssertEqual(view.contentOffset.y, position, accuracy: 1)
         let deleted = try await reading.delete(Entry(doc)) { true }
         for _ in 0..<50 where view.isEditable { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(editor(in: window) === view)
@@ -284,8 +291,14 @@ final class ScreenTests: XCTestCase {
         // The offline worker may already have attempted the delete. In that
         // case the server must settle the queued restore before editing resumes.
         let queued = try await reading.undoDeletion(deleted)
+        XCTAssertFalse(controls.editing)
+        XCTAssertFalse(view.isEditable)
         let shouldAllowEditing = !queued
-        for _ in 0..<50 where view.isEditable != shouldAllowEditing { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<50 where coordinator.session.editable != shouldAllowEditing {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        controls.setEditing(true)
+        XCTAssertEqual(controls.editing, shouldAllowEditing)
         XCTAssertTrue(editor(in: window) === view)
         XCTAssertEqual(view.text, source)
         XCTAssertEqual(view.isEditable, shouldAllowEditing)

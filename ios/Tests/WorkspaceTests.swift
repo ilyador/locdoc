@@ -391,7 +391,7 @@ final class WorkspaceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(session.editable)
-        let controls = EditorControls()
+        let controls = EditorControls(editing: true)
         let editor = EditorSurface(
             session: session, controls: controls, api: api, directory: directory,
             style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))

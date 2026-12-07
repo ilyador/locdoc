@@ -117,7 +117,7 @@ struct DocumentScreen: View {
             if shelf.openDeletion == nil && !appearanceOpen && !keyboardVisible {
                 DocumentFooter(
                     session: session, format: (path as NSString).pathExtension.lowercased(),
-                    help: showing(.help), options: showing(.options)
+                    help: showing(.help), options: showing(.options), showOptions: !controls.editing
                 ).id((path as NSString).pathExtension)
             }
         }
@@ -129,7 +129,7 @@ struct DocumentScreen: View {
             case .options:
                 DocumentOptions(
                     session: session, shelf: shelf, path: path, command: $command,
-                    history: showing(.history),
+                    editing: controls.editing, history: showing(.history),
                     discard: Binding(
                         get: { discard != nil },
                         set: { discard = $0 ? session.recoveryDraft : nil }), close: close)
@@ -180,6 +180,12 @@ struct DocumentScreen: View {
         }
         .task(id: shelf.openCheck(session)) { await shelf.prepareOpen(session) }
         .onChange(of: shelf.space.name) { _, name in session.setName(name) }
+        .onChange(of: session.editable && shelf.openDeletion == nil) { _, allowed in
+            guard !allowed else { return }
+            controls.setEditing(false)
+            command = nil
+            if case .link = panel { panel = nil }
+        }
         .onChange(of: shelf.openDeletion?.id) { _, deletion in
             if deletion == nil {
                 session.retry()

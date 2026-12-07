@@ -29,6 +29,7 @@ struct DocumentOptions: View {
     let shelf: Shelf
     let path: String
     @Binding var command: String?
+    var editing = true
     @Binding var history: Bool
     @Binding var discard: Bool
     let close: () -> Void
@@ -40,7 +41,7 @@ struct DocumentOptions: View {
 
     private var ext: String { (path as NSString).pathExtension.lowercased() }
     private var tools: [(String, String)] {
-        guard session.editable else { return [] }
+        guard editing, session.editable else { return [] }
         switch ext {
         case "md":
             return [

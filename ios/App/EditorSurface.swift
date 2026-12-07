@@ -73,8 +73,9 @@ private final class WritingView: UITextView {
 
     var pastedDestination: ((String) -> String?)?
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         let start = selectedRange.location
-        if isEditable, let pastedDestination, start >= 2, start <= textStorage.length,
+        if let pastedDestination, start >= 2, start <= textStorage.length,
             textStorage.mutableString.substring(with: NSRange(location: start - 2, length: 2)) == "](",
             let text = UIPasteboard.general.string, let destination = pastedDestination(text)
         {
@@ -155,11 +156,7 @@ struct EditorSurface: UIViewRepresentable {
             coordinator.invalidate()
         }
         if coordinator.revision != session.revision { coordinator.reload() }
-        let editable = session.ready && session.editable && !coordinator.blocked
-        if view.isEditable != editable {
-            view.isEditable = editable
-            coordinator.invalidate()
-        }
+        coordinator.updateEditing()
         coordinator.people = session.people
         coordinator.note = controls.noteHeight > 0 ? controls.noteAnchor?.resolve(session) ?? view.selectedRange : nil
         coordinator.noteHeight = controls.noteHeight
@@ -227,6 +224,28 @@ struct EditorSurface: UIViewRepresentable {
             style = editor.style
         }
 
+        private var editable: Bool { controls.editing && session.ready && session.editable && !blocked }
+
+        func updateEditing() {
+            let enabled = editable
+            guard let view, view.isEditable != enabled else { return }
+            let selection = view.selectedRange
+            let offset = view.contentOffset
+            if !enabled {
+                view.endEditing(true)
+                view.findInteraction?.dismissFindNavigator()
+            }
+            view.isEditable = enabled
+            view.isSelectable = true
+            if selection != view.selectedRange && NSMaxRange(selection) <= view.textStorage.length {
+                view.selectedRange = selection
+            }
+            if offset != view.contentOffset { view.setContentOffset(offset, animated: false) }
+            expectedRange = nil
+            typingEnd = nil
+            invalidate()
+        }
+
         func reload(selection: NSRange? = nil) {
             guard let view else { return }
             expectedRange = nil
@@ -251,7 +270,7 @@ struct EditorSurface: UIViewRepresentable {
                 DispatchQueue.main.async { self.controls.problem = error.localizedDescription }
             }
             revision = session.revision
-            view.isEditable = session.ready && session.editable && !blocked
+            updateEditing()
             refreshSyntax(opening: true)
             invalidate()
         }
@@ -314,7 +333,7 @@ struct EditorSurface: UIViewRepresentable {
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             reading.interacted()
-            guard !blocked, session.editable, revision == session.revision else { return false }
+            guard acceptsInput else { return false }
             // Never let a hardware caret, deletion or native paste edit an
             // invisible delimiter. Whole-table selections can still be removed.
             if style.format == "md",
@@ -361,7 +380,7 @@ struct EditorSurface: UIViewRepresentable {
             range: NSRange, changeInLength delta: Int
         ) {
             guard mask.contains(.editedCharacters), !applying, !blocked else { return }
-            guard session.editable, revision == session.revision, range.length >= delta,
+            guard acceptsInput, range.length >= delta,
                 NSMaxRange(range) <= store.length
             else {
                 restore()
@@ -460,10 +479,10 @@ struct EditorSurface: UIViewRepresentable {
             return store.mutableString.substring(with: NSRange(location: start, length: end - start))
         }
 
+        private var acceptsInput: Bool { editable && view?.isEditable == true && revision == session.revision }
+
         private var acceptsDirectEdit: Bool {
-            guard let view else { return false }
-            return view.isEditable && session.editable && !blocked && revision == session.revision
-                && view.markedTextRange == nil
+            acceptsInput && view?.markedTextRange == nil
         }
 
         var canUndo: Bool { acceptsDirectEdit && session.canUndo }
@@ -487,7 +506,7 @@ struct EditorSurface: UIViewRepresentable {
         }
 
         func submit(_ command: EditorCommand) {
-            guard let view, session.editable, !blocked, revision == session.revision else { return }
+            guard let view, acceptsInput else { return }
             guard !command.changes.isEmpty else { return }
             guard preservesStoredRecords(command.changes),
                 controls.projection.records.isEmpty
@@ -700,7 +719,7 @@ struct EditorSurface: UIViewRepresentable {
             let visible = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
             if note != nil { reading.interacted() }
             let page = reading.beginChapter(in: view) ?? visible
-            let active = view.isFirstResponder ? view.selectedRange.location : nil
+            let active = view.isEditable && view.isFirstResponder ? view.selectedRange.location : nil
             let line = active.map {
                 view.textStorage.mutableString.lineRange(for: NSRange(location: $0, length: 0)).location
             }

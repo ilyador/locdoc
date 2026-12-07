@@ -23,7 +23,7 @@ struct NativeEditor: View {
     @State private var importing = false
     @State private var choosingPhoto = false
     @State private var photo: PhotosPickerItem?
-    @State private var insertion: Data?
+    @State private var insertion: (anchor: Data, generation: Int)?
     @State private var uploading = false
     @Binding var commentsOpen: Bool
     @Binding var optionsOpen: Bool
@@ -70,13 +70,15 @@ struct NativeEditor: View {
 
     private var format: String { (path as NSString).pathExtension.lowercased() }
 
+    private var editing: Bool { controls.editing && session.editable && !trashed }
+
     var body: some View {
         GeometryReader { area in
             VStack(spacing: 0) {
                 if !trashed {
                     toolbar
                     LD.line.frame(height: 1)
-                    if session.editable, format == "md", let bar = controls.tableBar {
+                    if editing, format == "md", let bar = controls.tableBar {
                         TableBarHost(bar: bar)
                             .id(ObjectIdentifier(bar))
                             .frame(height: 48)
@@ -140,7 +142,7 @@ struct NativeEditor: View {
                         .clipped().opacity(hidden ? 0 : 1).accessibilityHidden(hidden)
                     }
                 }
-                if session.editable && ["fountain", "ink"].contains(format) && !controls.suggestions.isEmpty {
+                if editing && ["fountain", "ink"].contains(format) && !controls.suggestions.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
                             ForEach(controls.suggestions, id: \.self) { name in
@@ -182,6 +184,14 @@ struct NativeEditor: View {
                 controls.noteAnchor = nil
             }
         }
+        .onChange(of: editing) { _, active in
+            if !active {
+                insertion = nil
+                tableOpen = false
+                importing = false
+                choosingPhoto = false
+            }
+        }
         .onChange(of: command) { _, action in
             if let action {
                 command = nil
@@ -189,7 +199,7 @@ struct NativeEditor: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if tableOpen && !trashed {
+            if tableOpen && editing {
                 Color.clear.contentShape(Rectangle()).onTapGesture { tableOpen = false }
                 EditorTable(close: { tableOpen = false }) { rows, columns in
                     let header = "| " + (1...columns).map { "Column \($0)" }.joined(separator: " | ") + " |"
@@ -240,97 +250,117 @@ struct NativeEditor: View {
     }
 
     private var toolbar: some View {
-        GeometryReader { geo in
+        HStack(spacing: 0) {
+            Button {
+                appearanceOpen.toggle()
+            } label: {
+                Text("aA").frame(width: 32, height: 32)
+                    .background(appearanceOpen ? LD.soft : LD.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
+            }.accessibilityLabel("Fonts and appearance")
             HStack(spacing: 0) {
                 Button {
-                    appearanceOpen.toggle()
+                    size -= 1
                 } label: {
-                    Text("aA").frame(width: 32, height: 32)
-                        .background(appearanceOpen ? LD.soft : LD.surface, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
-                }.accessibilityLabel("Fonts and appearance")
-                if format != "fountain" || geo.size.width > 374 {
-                    HStack(spacing: 0) {
-                        Button {
-                            size -= 1
-                        } label: {
-                            Glyph("Minus", 14).frame(width: 24, height: 32)
-                        }
-                        .disabled(size <= 10).accessibilityLabel("Decrease text size")
-                        Text("\(size)").monospacedDigit().frame(width: 22)
-                        Button {
-                            size += 1
-                        } label: {
-                            Glyph("Plus", 14).frame(width: 24, height: 32)
-                        }
-                        .disabled(size >= 28).accessibilityLabel("Increase text size")
-                    }.frame(width: 72).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line)).padding(
-                        .leading, 4)
+                    Glyph("Minus", 14).frame(width: 24, height: 32)
                 }
-                Spacer(minLength: 2)
-                if format == "ink" {
-                    Button {
-                        playing.toggle()
-                    } label: {
-                        HStack(spacing: 7) {
-                            Glyph("Play", 16)
-                            Text(playing ? "Hide preview" : "Play story").font(LD.font(14, .medium))
-                        }
-                        .padding(.horizontal, 10).frame(height: 32).foregroundStyle(LD.accent)
-                        .background(playing ? LD.soft : LD.surface, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(playing ? LD.accent : LD.line))
-                    }
-                    .accessibilityAddTraits(playing ? .isSelected : [])
-                    .padding(.trailing, 4)
-                }
-                if session.editable && format == "fountain" {
-                    Menu {
-                        Button("Scene heading") { controls.wrap(".", "", line: true) }
-                        Button("Action") { controls.wrap("!", "", line: true) }
-                        Button("Character") { controls.wrap("@", "", line: true) }
-                        Button("Parenthetical") { controls.wrap("(", ")", line: true) }
-                        Button("Transition") { controls.wrap("> ", "", line: true) }
-                        Button("Centered") { controls.wrap("> ", " <", line: true) }
-                        Button("Lyrics") { controls.wrap("~", "", line: true) }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Element")
-                            Glyph("CaretDown", 14)
-                        }
-                        .frame(width: 86, height: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
-                    }.padding(.trailing, 4)
-                }
-                if session.editable && (format == "md" || format == "fountain") {
-                    tool("TextB", "Bold") { controls.wrap("**", "**") }
-                    tool("TextItalic", "Italic") { controls.wrap("*", "*") }
-                    if format == "fountain" {
-                        tool("TextUnderline", "Underline") { controls.wrap("_", "_") }
-                    } else {
-                        tool("LinkSimple", "Insert link") { beginLink() }
-                        if geo.size.width > 350 {
-                            Menu {
-                                Button("Photo or video") { capture { choosingPhoto = true } }
-                                Button("Choose file") { capture { importing = true } }
-                            } label: {
-                                Glyph("Image", 18).frame(width: 30, height: 32)
-                            }
-                            .accessibilityLabel("Insert local image or video").disabled(uploading)
-                            tool("Table", "Insert table") { tableOpen = true }
-                        }
-                    }
-                }
-                tool("ChatCircle", "Add comment") { startComment() }
+                .disabled(size <= 10).accessibilityLabel("Decrease text size")
+                Text("\(size)").monospacedDigit().frame(width: 22)
                 Button {
-                    optionsOpen.toggle()
+                    size += 1
                 } label: {
-                    Glyph("DotsThree", 22).frame(width: 30, height: 32)
+                    Glyph("Plus", 14).frame(width: 24, height: 32)
                 }
-                .accessibilityLabel("Document options").padding(.leading, 4)
-            }.padding(.horizontal, 8).frame(height: 48)
+                .disabled(size >= 28).accessibilityLabel("Increase text size")
+            }.frame(width: 72).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line)).padding(
+                .leading, 4)
+            if format == "ink" {
+                Button {
+                    playing.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Glyph("Play", 16)
+                        Text(playing ? "Hide preview" : "Play story").font(LD.font(14, .medium))
+                    }
+                    .padding(.horizontal, 10).frame(height: 32).foregroundStyle(LD.accent)
+                    .background(playing ? LD.soft : LD.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(playing ? LD.accent : LD.line))
+                }
+                .accessibilityAddTraits(playing ? .isSelected : [])
+                .padding(.horizontal, 4)
+            }
+            if editing {
+                GeometryReader { space in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) { editingTools(compact: space.size.width < 244) }
+                            .frame(minWidth: space.size.width, minHeight: 48, alignment: .trailing)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                }
+            } else {
+                Spacer(minLength: 2)
+            }
+            if session.editable {
+                Button {
+                    controls.setEditing(!editing)
+                } label: {
+                    Glyph(editing ? "Check" : "PencilSimple", 20)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(LD.accent)
+                .accessibilityLabel(editing ? "Done editing" : "Edit")
+                .accessibilityHint(editing ? "Return to reading" : "Show editing tools")
+            } else {
+                tool("ChatCircle", "Add comment") { startComment() }
+            }
         }
-        .frame(height: 48).font(LD.font(14)).foregroundStyle(LD.secondary)
+        .padding(.horizontal, 8).frame(height: 48).font(LD.font(14)).foregroundStyle(LD.secondary)
         .buttonStyle(.plain).background(LD.surface)
+    }
+
+    @ViewBuilder private func editingTools(compact: Bool) -> some View {
+        if format == "fountain" {
+            Menu {
+                Button("Scene heading") { controls.wrap(".", "", line: true) }
+                Button("Action") { controls.wrap("!", "", line: true) }
+                Button("Character") { controls.wrap("@", "", line: true) }
+                Button("Parenthetical") { controls.wrap("(", ")", line: true) }
+                Button("Transition") { controls.wrap("> ", "", line: true) }
+                Button("Centered") { controls.wrap("> ", " <", line: true) }
+                Button("Lyrics") { controls.wrap("~", "", line: true) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Element")
+                    if !compact { Glyph("CaretDown", 14) }
+                }
+                .frame(width: compact ? 66 : 86, height: 32)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
+            }.padding(.trailing, 4)
+        }
+        if format == "md" || format == "fountain" {
+            tool("TextB", "Bold") { controls.wrap("**", "**") }
+            tool("TextItalic", "Italic") { controls.wrap("*", "*") }
+            if format == "fountain" {
+                tool("TextUnderline", "Underline") { controls.wrap("_", "_") }
+            } else {
+                tool("LinkSimple", "Insert link") { beginLink() }
+                Menu {
+                    Button("Photo or video") { capture { choosingPhoto = true } }
+                    Button("Choose file") { capture { importing = true } }
+                } label: {
+                    Glyph("Image", 18).frame(width: 30, height: 32)
+                }
+                .accessibilityLabel("Insert local image or video").disabled(uploading)
+                tool("Table", "Insert table") { tableOpen = true }
+            }
+        }
+        tool("ChatCircle", "Add comment") { startComment() }
+        Button {
+            optionsOpen.toggle()
+        } label: {
+            Glyph("DotsThree", 22).frame(width: 30, height: 32)
+        }
+        .accessibilityLabel("Document options").padding(.leading, 4)
     }
 
     private func tool(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -339,6 +369,7 @@ struct NativeEditor: View {
     }
 
     private func perform(_ action: String) {
+        guard editing || action == "MagnifyingGlass" else { return }
         switch action {
         case "TextH": controls.wrap("## ", "", line: true)
         case "ListBullets": controls.wrap("- ", "", line: true)
@@ -354,7 +385,7 @@ struct NativeEditor: View {
         case "Code": controls.wrap("`", "`")
         case "GitBranch": controls.insert("\n* [A choice]\n")
         case "ArrowBendUpRight": controls.insert("\n-> END\n")
-        case "MagnifyingGlass": controls.view?.findInteraction?.presentFindNavigator(showingReplace: session.editable)
+        case "MagnifyingGlass": controls.view?.findInteraction?.presentFindNavigator(showingReplace: editing)
         case "Image": capture { importing = true }
         case "Table": tableOpen = true
         default: break
@@ -374,7 +405,7 @@ struct NativeEditor: View {
     }
 
     private func beginLink() {
-        guard let view = controls.view else { return }
+        guard editing, let view = controls.view else { return }
         do {
             let anchor = try EditorAnchor(session: session, range: controls.projection.source(view.selectedRange))
             showLink(anchor, view.textStorage.mutableString.substring(with: view.selectedRange))
@@ -382,27 +413,30 @@ struct NativeEditor: View {
     }
 
     private func capture(_ open: () -> Void) {
-        guard let view = controls.view else { return }
+        guard editing, let view = controls.view else { return }
         do {
-            insertion = try session.position(NSMaxRange(controls.projection.source(view.selectedRange)))
+            let anchor = try session.position(NSMaxRange(controls.projection.source(view.selectedRange)))
+            insertion = (anchor, controls.generation)
             open()
         } catch { controls.problem = error.localizedDescription }
     }
 
     private func attach(_ read: @escaping () async throws -> (Data, String)) {
-        guard let insertion, !uploading else { return }
+        guard editing, let insertion, !uploading else { return }
         uploading = true
         Task {
             defer { uploading = false }
             do {
                 let (data, filename) = try await read()
                 let cache = EditorCache(directory: directory)
-                guard session.editable, let document = session.document, document.id == id,
-                    session.resolve(insertion) != nil
+                guard editing, controls.generation == insertion.generation, let document = session.document,
+                    document.id == id, session.resolve(insertion.anchor) != nil
                 else { throw SyncFailure("Reopen the document before adding an attachment.") }
                 let reference = try await cache.upload(api: api, document: document, data: data, filename: filename)
                 let alt = filename.components(separatedBy: CharacterSet(charactersIn: "\\[]<>\r\n")).joined()
-                guard let offset = session.resolve(insertion), session.editable, let submit = controls.submit else {
+                guard editing, controls.generation == insertion.generation,
+                    let offset = session.resolve(insertion.anchor), let submit = controls.submit
+                else {
                     throw APIError(
                         status: 0, message: "The insertion point changed. The attachment is at \(reference).")
                 }
@@ -426,11 +460,28 @@ private struct TableBarHost: UIViewRepresentable {
 
 @MainActor @Observable
 final class EditorControls {
+    private(set) var editing: Bool
+    @ObservationIgnored private(set) var generation = 0
+
+    init(editing: Bool = false) { self.editing = editing }
+
+    func setEditing(_ enabled: Bool) {
+        guard enabled != editing else { return }
+        let coordinator = view?.delegate as? EditorSurface.Coordinator
+        guard !enabled || coordinator?.session.editable == true else { return }
+        // Commit marked text, including an active table cell, before ending a writing session.
+        if !enabled { view?.endEditing(true) }
+        editing = enabled
+        generation += 1
+        coordinator?.updateEditing()
+    }
+
     var tableBar: TableActionBar?
     @ObservationIgnored var saveReading: (() -> Void)?
     @ObservationIgnored var submit: ((EditorCommand) -> Void)?
     @ObservationIgnored private(set) var editingTableAt: Int?
     func submitTable(_ command: EditorCommand, at start: Int) {
+        guard editing else { return }
         editingTableAt = start
         defer { editingTableAt = nil }
         submit?(command)
@@ -459,7 +510,7 @@ final class EditorControls {
     }
 
     func complete(_ name: String, ink: Bool) {
-        guard let view, view.isEditable, view.markedTextRange == nil, view.selectedRange.length == 0,
+        guard editing, let view, view.isEditable, view.markedTextRange == nil, view.selectedRange.length == 0,
             let cue = completion(ink: ink),
             name.lowercased().hasPrefix(cue.typed.lowercased()),
             projection.source(cue.range).length == cue.range.length
@@ -490,7 +541,7 @@ final class EditorControls {
     func insertLink(
         _ suggested: String, _ destination: String, anchor: EditorAnchor, linkLabel: String, session: SyncSession
     ) {
-        guard let range = anchor.resolve(session), let view, view.isEditable else { return }
+        guard editing, session.editable, let range = anchor.resolve(session), let view, view.isEditable else { return }
         let visible = projection.visible(range)
         guard NSMaxRange(visible) <= view.textStorage.length,
             view.textStorage.mutableString.substring(with: visible).utf8.elementsEqual(linkLabel.utf8)
@@ -537,7 +588,7 @@ final class EditorControls {
     }
 
     func wrap(_ before: String, _ after: String, line: Bool = false) {
-        guard let view, view.isEditable, view.markedTextRange == nil else { return }
+        guard editing, let view, view.isEditable, view.markedTextRange == nil else { return }
         let text = view.textStorage.string as NSString
         var range = view.selectedRange
         if line {
@@ -549,7 +600,7 @@ final class EditorControls {
     }
 
     func insert(_ text: String) {
-        guard let view, view.isEditable, view.markedTextRange == nil else { return }
+        guard editing, let view, view.isEditable, view.markedTextRange == nil else { return }
         view.becomeFirstResponder()
         view.insertText(text)
     }

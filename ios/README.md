@@ -6,9 +6,13 @@ Install the Rust targets for the device and Apple silicon simulator with `rustup
 
 The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixbox.dedyn.io`. Tap a shared document or folder link and enter your name. If iOS opens the website, you can also paste the link into the Open workspace field. Network operations resume when the app is active. Keep the app open for the initial offline download.
 
+## Reading and editing
+
+Documents open in reading mode. You can change the font and size, follow links and sort tables without changing the text. Tap the pencil to edit. Tap the checkmark to return to reading. In reading mode, tap the status at the bottom to open document options.
+
 ## Markdown tables
 
-Tap a cell to edit its text in place. Long text wraps as you type. Tap below the last table to continue writing in a paragraph. Selecting a cell opens a second toolbar row. Use the minus and plus buttons beside **Row** or **Column** to remove or add one. Undo restores a removal. Tap in the document outside the table to hide these controls.
+In edit mode, tap a cell to edit its text in place. Long text wraps as you type. Tap below the last table to continue writing in a paragraph. Selecting a cell opens a second toolbar row. Use the minus and plus buttons beside **Row** or **Column** to remove or add one. Undo restores a removal. Tap in the document outside the table to hide these controls.
 
 Drag a divider in the header row to resize. You can also drag the header arrows sideways, which gives you more room at the screen edge. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Swiping across a body divider scrolls the table.
 

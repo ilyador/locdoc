@@ -106,7 +106,7 @@
             XCTAssertTrue(session.editable)
             let record = "[[comment(A): Keep me]]"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(location: 0, length: 0), text: "A" + record + "B")))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))
@@ -158,7 +158,7 @@
             for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
             let initial = "   [[comment(Sam): ]]"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: initial)))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 12, face: "JetBrains Mono"))
@@ -211,7 +211,7 @@
             for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
             let source = "Text[[comment(A): One]]\n\n[[comment(B): Two]]\nTail[[comment(C): Three]]"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(location: 0, length: 0), text: source)))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "txt", size: 15, face: "JetBrains Mono"))
@@ -258,7 +258,7 @@
             let source = "## Heading\nFirst\nSecond\n\n1. " + String(repeating: "wrapped text ", count: 12)
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(location: 0, length: 0), text: source)))
             let surface = EditorSurface(
-                session: session, controls: EditorControls(), api: api, directory: directory,
+                session: session, controls: EditorControls(editing: true), api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))
             let coordinator = surface.makeCoordinator()
             let view = surface.makeView(coordinator)
@@ -296,7 +296,7 @@
             let source = half + half + "[[comment(A): Last scene]]"
             XCTAssertGreaterThan(source.utf8.count, 500_000)
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(location: 0, length: 0), text: source)))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "fountain", size: 15, face: "JetBrains Mono"))
@@ -337,7 +337,7 @@
             for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
             let original = "`[[comment(Sam): hello]]`"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: original)))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "txt", size: 12, face: "JetBrains Mono"))
@@ -438,7 +438,7 @@
             let run = Task { await session.run() }
             defer { run.cancel() }
             for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 12, face: "JetBrains Mono"))
@@ -510,7 +510,7 @@
             let source =
                 "| Game | Notes |\n| --- | --- |\n| **EndStream** | First draft |\n| [Hades](https://example.org) | Released |"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: source)))
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
@@ -563,7 +563,7 @@
             defer { try? FileManager.default.removeItem(at: directory) }
             let api = API(origin: directory, token: nil)
             let session = SyncSession(id: "scroll", api: api, directory: directory)
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let media = EditorMedia(api: api, directory: directory, session: session, controls: controls)
             let style = EditorStyle(format: "md", size: 16, face: "JetBrains Mono")
             let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -650,7 +650,7 @@
             let run = Task { await session.run() }
             defer { run.cancel() }
             for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             let surface = EditorSurface(
                 session: session, controls: controls, api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
@@ -728,7 +728,7 @@
             let wide = String(repeating: "-", count: 62)
             view.text =
                 "| Item | Note |\n| \(narrow) | \(wide) |\n| [A long item name that wraps over many lines](https://example.org) | Ready |"
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -783,7 +783,7 @@
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
             view.textContainerInset = .zero
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -853,7 +853,7 @@
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 300, height: 420)
             view.text = "| A | B |\n| --- | --- |\n| **Hello** | other |"
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -906,7 +906,7 @@
             view.frame = CGRect(x: 0, y: 0, width: 390, height: 420)
             view.text = "| Product | Qty |\n| ------------------------------------ | ------------------ |\n| Pear | 3 |"
             let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             let table = EditorTablePreview()
             view.addSubview(table)
@@ -947,7 +947,7 @@
             view.frame = CGRect(x: 0, y: 0, width: 320, height: 420)
             view.text = "| Name | Note |\n| --- | --- |\n| Item 10 | first |\n| **Item 2** | second |"
             let original = view.text
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -1086,7 +1086,7 @@
             let original = "Name | Qty\n--- | ---\nPear | 10\nApple | 2"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: original)))
             let surface = EditorSurface(
-                session: session, controls: EditorControls(), api: api, directory: directory,
+                session: session, controls: EditorControls(editing: true), api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
             let coordinator = surface.makeCoordinator()
             let view = surface.makeView(coordinator)
@@ -1135,7 +1135,7 @@
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 280, height: 420)
             view.text = "| Name | Qty |\n| --- | --- |\n| Pear | 10 |\n| Apple | 2 |"
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -1234,7 +1234,7 @@
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 280, height: 420)
             view.text = "| A | B | C | D |\n| --- | --- | --- | --- |\n| x | y | z | ![pic](cover.png) |"
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             controls.submit = { command in
                 for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
@@ -1296,7 +1296,7 @@
             let source = prefix + "| Fruit |\n| --- |\n| Pear |\n"
             XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: source)))
             let surface = EditorSurface(
-                session: session, controls: EditorControls(), api: api, directory: directory,
+                session: session, controls: EditorControls(editing: true), api: api, directory: directory,
                 style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))
             let coordinator = surface.makeCoordinator()
             let view = surface.makeView(coordinator)
@@ -1337,7 +1337,7 @@
             XCTAssertTrue(session.edit(TextEdit(range: start, text: String(repeating: "Line\n", count: 200))))
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 393, height: 420)
-            let controls = EditorControls()
+            let controls = EditorControls(editing: true)
             controls.view = view
             func layout() {
                 view.text = session.text
@@ -1441,6 +1441,66 @@
             style.paint(storage, range, active: 0)
             XCTAssertEqual(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, .secondaryLabel)
             XCTAssertEqual(storage.string, source)
+        }
+
+        @MainActor
+        func testReadingKeepsSelectionAndRejectsNativeCommandsAndRetainedUndo() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Reading.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: "Read")))
+            let controls = EditorControls()
+            let surface = EditorSurface(
+                session: session, controls: controls, api: api, directory: directory,
+                style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            XCTAssertFalse(view.isEditable)
+            XCTAssertTrue(view.isSelectable)
+            let selection = NSRange(location: 0, length: 4)
+            view.selectedRange = selection
+            XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: selection, replacementText: "Write"))
+            let format = EditorCommand.wrap(selection, in: "Read", map: controls.projection, before: "**", after: "**")
+            controls.submit?(format)
+            controls.insert("Blocked")
+            XCTAssertEqual(session.text, "Read")
+
+            controls.setEditing(true)
+            XCTAssertTrue(view.isEditable)
+            XCTAssertEqual(view.selectedRange, selection)
+            controls.submit?(format)
+            XCTAssertEqual(session.text, "**Read**")
+            let history = try XCTUnwrap(view.undoManager)
+            XCTAssertTrue(history.canUndo)
+            controls.setEditing(false)
+            XCTAssertNil(view.undoManager)
+            XCTAssertFalse(history.canUndo)
+            history.undo()
+            controls.submitTable(format, at: 0)
+            XCTAssertEqual(session.text, "**Read**")
+
+            // Native replacements can bypass the preflight delegate.
+            view.textStorage.replaceCharacters(in: selection, with: "Blocked")
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            XCTAssertEqual(view.text, "**Read**")
+            XCTAssertEqual(session.text, "**Read**")
+            XCTAssertFalse(view.isEditable)
+            controls.setEditing(true)
+            history.undo()
+            XCTAssertEqual(session.text, "Read")
+            controls.setEditing(false)
+
+            let incoming = TextEdit(range: NSRange(location: 4, length: 0), text: " together")
+            XCTAssertTrue(session.edit(incoming))
+            coordinator.remote([incoming])
+            XCTAssertEqual(view.text, "Read together")
+            XCTAssertFalse(view.isEditable)
         }
     }
 #endif

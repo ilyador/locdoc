@@ -5,6 +5,7 @@ struct DocumentFooter: View {
     let format: String
     @Binding var help: Bool
     @Binding var options: Bool
+    let showOptions: Bool
     @State private var words = 0
     @State private var status = ""
     @State private var counted: ContinuousClock.Instant?
@@ -16,13 +17,16 @@ struct DocumentFooter: View {
         let warning = session.needsRecovery || session.error != nil
         HStack(spacing: 10) {
             Button {
-                if warning { options = true }
+                options = true
             } label: {
                 HStack(spacing: 6) {
                     Glyph(warning ? "WarningCircle" : label == "Saved to disk" ? "CheckCircle" : "Clock", 15)
                     Text(label)
+                    if showOptions { Glyph("DotsThree", 18) }
                 }.foregroundStyle(warning ? LD.warning : LD.muted)
-            }.disabled(!warning)
+            }
+            .disabled(!warning && !showOptions)
+            .accessibilityHint(warning || showOptions ? "Open document options" : "")
             Spacer(minLength: 0)
             if session.ready {
                 Text("\(words) \(words == 1 ? "word" : "words")")
