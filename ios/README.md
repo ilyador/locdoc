@@ -8,11 +8,11 @@ The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixb
 
 ## Markdown tables
 
-Tap a cell to edit its text in place. Long text wraps as you type. Drag a header grip or a column border to resize. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Use **+ Row** or **+ Column** below the table to extend it.
+Tap a cell to edit its text in place. Long text wraps as you type. Drag a column border to resize. You can also drag the header arrows sideways, which gives you more room at the screen edge. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Use **+ Row** or **+ Column** below the table to extend it.
 
 Widths travel with the Markdown file. Each separator dash in a resized table represents half the width of a `0` in the current table font, including padding in the total column width.
 
-Tap a header’s sort arrows in a Markdown table or CSV preview to cycle through ascending, descending and original order. Empty cells stay last while sorted. Sorting changes only your view. Edits still go to the original row.
+Tap a header’s sort arrows in a Markdown table or CSV preview to cycle through ascending, descending and original order. The highlighted arrow shows the current direction. Empty cells stay last while sorted. Sorting changes only your view. Edits still go to the original row.
 
 Put `[Budget](budget.csv)` or `![Budget](budget.csv)` on its own line for a read-only preview of a relative UTF-8 CSV file up to 5 MB. Scroll within the preview and tap the label to open the file. Share lists files that link visitors cannot see.
 

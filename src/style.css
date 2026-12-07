@@ -2136,19 +2136,12 @@ button:hover {
   inherits: true;
   initial-value: 13px;
 }
-/* Start at the text edge. Halfway through the far gutter, use both gutters
-   until the pane is full. Keep dragDistance in table-layout.ts in sync. */
+/* Keep the grid centered on the text column. At pane width its window
+   stops growing, and only the grid scrolls. See dragDistance. */
 .md-table-preview {
   --table-window: min(max(100%, var(--table-min)), var(--table-space, 100%));
-  --table-gutter: max(0px, calc((var(--table-space, 100%) - 100%) / 2));
-  --table-start: clamp(
-    calc(0px - var(--table-gutter)),
-    calc((100% + var(--table-gutter) / 2 - var(--table-window)) * 2 / 3),
-    0px
-  );
   inline-size: var(--table-window);
-  margin-inline: var(--table-start)
-    calc(100% - var(--table-window) - var(--table-start));
+  margin-inline: calc((100% - var(--table-window)) / 2);
   padding-block: 14px 20px;
   cursor: auto;
   font-size: 0.9em;
@@ -2223,29 +2216,26 @@ button:hover {
   background: var(--subtle);
   font-weight: var(--weight-semibold);
 }
-/* Let the button wrap below short columns before it crowds the heading.
-   Both controls keep their own hit area clear of the divider. */
+/* Reserve a strip beside the first heading line. The label and its editor
+   share the same box, even at the minimum column width. */
 .md-table-preview th:has(.md-table-sort) {
-  --sort-size: 32px;
+  --sort-size: clamp(24px, 26%, 32px);
   --sort-inset: 14px;
 }
 .md-table-preview th:has(.md-table-sort) :is(.md-table-cell, .md-table-input) {
-  display: inline-block;
-  vertical-align: top;
-  inline-size: max(
-    min(7em, 100%),
-    calc(100% - var(--sort-size) - var(--sort-inset))
-  );
+  inline-size: calc(100% - var(--sort-size) - var(--sort-inset));
+  padding-inline: min(var(--table-inset, 13px), max(3px, 25% - 18px));
 }
 .md-table-sort {
-  display: inline-grid;
-  vertical-align: top;
+  position: absolute;
+  inset-inline-end: var(--sort-inset);
+  inset-block-start: max(22px, calc(9px + 0.825em));
+  transform: translateY(-50%);
+  display: grid;
   place-content: center;
   gap: 2px;
   inline-size: var(--sort-size);
-  block-size: var(--sort-size);
-  margin-block: calc((46px - var(--sort-size)) / 2);
-  margin-inline-end: min(var(--sort-inset), 100% - var(--sort-size));
+  block-size: 32px;
   padding: 0;
   border-radius: 5px;
   color: var(--muted);
@@ -2264,30 +2254,35 @@ button:hover {
   border-block-start: 1.5px solid currentColor;
   border-inline-end: 1.5px solid currentColor;
   transform: rotate(-45deg);
+  opacity: 0.5;
 }
 .md-table-sort::after {
   transform: rotate(135deg);
 }
-th[aria-sort] .md-table-sort {
+th[aria-sort="ascending"] .md-table-sort::before,
+th[aria-sort="descending"] .md-table-sort::after {
   color: var(--accent);
-  background: var(--accent-soft);
-}
-th[aria-sort="ascending"] .md-table-sort::after,
-th[aria-sort="descending"] .md-table-sort::before {
-  display: none;
+  opacity: 1;
+  border-width: 2px;
 }
 .md-table-sort:focus-visible {
   outline-offset: -2px;
 }
-@media (hover: hover) {
-  th[aria-sort] .md-table-sort:hover {
-    background: var(--primary);
-  }
-}
 @media (pointer: coarse) {
   .md-table-preview th:has(.md-table-sort) {
-    --sort-size: 44px;
-    --sort-inset: 32px;
+    --sort-size: clamp(24px, 27%, 44px);
+    --sort-inset: clamp(14px, 18%, 24px);
+  }
+  .md-table-sort {
+    block-size: 44px;
+  }
+  .md-table-preview th:has(.md-table-sort) .md-table-resize {
+    inline-size: var(--sort-inset);
+    inset-inline-end: 0;
+  }
+  .md-table-preview th:has(.md-table-sort) .md-table-resize::after {
+    inset-inline-start: auto;
+    inset-inline-end: 4px;
   }
 }
 .md-table-preview :is(th, td)[tabindex] {

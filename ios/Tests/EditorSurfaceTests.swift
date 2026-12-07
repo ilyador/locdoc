@@ -679,6 +679,47 @@
         }
 
         @MainActor
+        func testSortArrowsShareFirstHeaderLineAndLeaveTextEditable() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 420)
+            view.text = "| Product | Qty |\n| ------------------------------------ | ------------------ |\n| Pear | 3 |"
+            let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
+            let controls = EditorControls()
+            controls.view = view
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            let style = EditorStyle(format: "md", size: 16, face: "JetBrains Mono")
+            for editable in [false, true] {
+                view.isEditable = editable
+                XCTAssertTrue(table.update(view, mark: mark, style: style, controls: controls, inline: []))
+                table.layoutIfNeeded()
+                let items = table.subviews.flatMap(\.subviews)
+                for (column, name) in ["Product", "Qty"].enumerated() {
+                    let label = try XCTUnwrap(items.compactMap { $0 as? UILabel }.first { $0.text == name })
+                    let button = try XCTUnwrap(items.compactMap { $0 as? TableSortButton }.first { $0.tag == column })
+                    button.layoutIfNeeded()
+                    let arrows = button.convert(button.ascending.frame.union(button.descending.frame), to: table)
+                    XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
+                    XCTAssertEqual(arrows.midY, label.frame.minY + label.font.lineHeight / 2, accuracy: 1)
+                    XCTAssertGreaterThanOrEqual(arrows.minX, label.frame.maxX)
+                    let center = CGPoint(x: arrows.midX, y: arrows.midY)
+                    XCTAssertTrue(table.hitTest(center, with: nil) === button)
+                    XCTAssertEqual(table.divider(at: center), editable ? column : nil)
+                    let cell = try XCTUnwrap(
+                        items.first { $0.accessibilityLabel == "Row 1, column \(column + 1), \(name)" } as? UIButton)
+                    XCTAssertEqual(cell.frame.height, 46)
+                    XCTAssertTrue(table.hitTest(CGPoint(x: label.frame.midX, y: label.frame.midY), with: nil) === cell)
+                    if editable {
+                        cell.sendActions(for: .touchUpInside)
+                        let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+                        XCTAssertLessThanOrEqual(field.frame.maxX, arrows.minX)
+                        XCTAssertTrue(table.hitTest(center, with: nil) === button)
+                    }
+                }
+            }
+        }
+
+        @MainActor
         func testSortedTableEditsOriginalRowAndSortWorksReadOnly() throws {
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 320, height: 420)
@@ -728,10 +769,16 @@
             let preview = CSVPreview(frame: CGRect(x: 0, y: 0, width: 320, height: 246))
             let grid = try CSVGrid(Data("Value\n10\n2\n\n".utf8))
             preview.display(grid)
+            var muted: UIColor?
             func tap(_ label: String) throws {
                 preview.layoutIfNeeded()
                 let button = try XCTUnwrap(
-                    preview.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityLabel == label })
+                    preview.subviews.compactMap { $0 as? TableSortButton }.first { $0.accessibilityLabel == label })
+                XCTAssertNotNil(button.ascending.image)
+                XCTAssertNotNil(button.descending.image)
+                if muted == nil { muted = button.ascending.tintColor }
+                XCTAssertEqual(button.ascending.tintColor == muted, button.accessibilityValue != "Ascending")
+                XCTAssertEqual(button.descending.tintColor == muted, button.accessibilityValue != "Descending")
                 button.sendActions(for: .touchUpInside)
             }
             func values() -> [String] {

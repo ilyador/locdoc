@@ -460,7 +460,7 @@ final class CSVPreview: UIScrollView {
     private var order: [Int]?
     private var sorting: Task<Void, Never>?
     private var generation = 0
-    private var sortButtons = [UIButton]()
+    private var sortButtons = [TableSortButton]()
     deinit {
         work?.cancel()
         sorting?.cancel()
@@ -558,14 +558,18 @@ final class CSVPreview: UIScrollView {
                     x: left + CGFloat(col) * width, y: CGFloat(row) * height, width: width, height: height)
                 if row == 0 {
                     if headers == sortButtons.count {
-                        let button = UIButton(type: .system)
+                        let button = TableSortButton()
                         button.addTarget(self, action: #selector(sortColumn(_:)), for: .touchUpInside)
                         sortButtons.append(button)
                         addSubview(button)
                     }
                     let button = sortButtons[headers]
                     sort.configure(button, column: col, name: label.text ?? "")
-                    button.frame = CGRect(x: label.frame.maxX - 44, y: label.frame.midY - 22, width: 44, height: 44)
+                    let text = label.sizeThatFits(CGSize(width: width - 56, height: height - 12))
+                    let wrapped = text.height > label.font.lineHeight * 1.5
+                    button.frame = CGRect(
+                        x: label.frame.maxX - 44, y: wrapped ? label.frame.minY : label.frame.midY - 22,
+                        width: 44, height: 44)
                     bringSubviewToFront(button)
                     headers += 1
                 }

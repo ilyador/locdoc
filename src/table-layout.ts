@@ -11,19 +11,17 @@ function resized(widths: number[], index: number, delta: number) {
   );
 }
 
-// Invert the gutter transition in style.css. While the grid uses both
-// gutters, two of every three extra pixels move its origin. Add those pixels
-// to the dragged column so the divider stays under the pointer.
+// While the table is centered, half its growth moves the leading edge
+// backward. Beyond pane width the full change follows the pointer. Convert
+// between width and the trailing edge measured from the pane's center.
 function dragDistance(wrap: HTMLElement, width: number) {
-  const page = wrap.parentElement?.clientWidth ?? 0;
-  const pane = wrap.closest<HTMLElement>(".writing-pane")?.clientWidth ?? page;
-  const gutter = Math.max(0, (pane - page) / 2);
-  const threshold = page + gutter / 2;
-  const shift = Math.min(gutter, Math.max(0, ((width - threshold) * 2) / 3));
-  return (movement: number) =>
-    movement -
-    shift +
-    Math.min(gutter, Math.max(0, 2 * (width - shift + movement - threshold)));
+  const pane = wrap.closest<HTMLElement>(".writing-pane")?.clientWidth ?? 0;
+  if (!pane) return (movement: number) => movement;
+  const edge = width - Math.min(width, pane) / 2;
+  return (movement: number) => {
+    const next = edge + movement;
+    return next + Math.min(next, pane / 2) - width;
+  };
 }
 
 export function setupTableLayout(

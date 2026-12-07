@@ -24,7 +24,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         CFBundleDisplayName: locdoc
         CFBundleURLTypes:
           - CFBundleURLName: com.simplicitybinary.locdoc.document
@@ -60,7 +60,7 @@ targets:
     info:
       path: RecentInfo.plist
       properties:
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         CFBundleDisplayName: Locdoc Recent
         UIAppFonts: [IBMPlexSans-Regular.ttf, IBMPlexSans-SemiBold.ttf, BebasNeue-Regular.ttf]
         NSExtension:

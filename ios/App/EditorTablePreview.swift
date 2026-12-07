@@ -351,14 +351,55 @@ struct TableSort: Equatable, Sendable {
     }
 }
 
+// The same two arrows stay in place as the direction changes. A tap
+// sorts, while the table's pan recognizer can claim a horizontal drag.
+@MainActor
+final class TableSortButton: UIButton {
+    let ascending = UIImageView()
+    let descending = UIImageView()
+    var reservedWidth: CGFloat = 44
+    var textBounds = CGRect.null
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let style = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        ascending.image = UIImage(systemName: "arrow.up", withConfiguration: style)
+        descending.image = UIImage(systemName: "arrow.down", withConfiguration: style)
+        for arrow in [ascending, descending] {
+            arrow.contentMode = .scaleAspectFit
+            addSubview(arrow)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.55 : 1 }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let x = bounds.maxX - reservedWidth / 2
+        ascending.frame = CGRect(x: x - 10, y: bounds.midY - 8, width: 10, height: 16)
+        descending.frame = CGRect(x: x, y: bounds.midY - 8, width: 10, height: 16)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // Keep the full tap area above and below short text, even when a
+        // narrow header needs part of the leading edge for its editable label.
+        if textBounds.contains(point) {
+            return false
+        }
+        return super.point(inside: point, with: event)
+    }
+}
+
 extension TableSort {
-    @MainActor func configure(_ button: UIButton, column index: Int, name: String) {
+    @MainActor func configure(_ button: TableSortButton, column index: Int, name: String) {
         let selected = column == index
-        let symbol = selected ? (descending ? "arrow.down" : "arrow.up") : "arrow.up.arrow.down"
-        button.setImage(
-            UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
-            for: .normal)
-        button.tintColor = UIColor(selected ? LD.accent : LD.muted)
+        let muted = UIColor(LD.muted).withAlphaComponent(0.55)
+        button.ascending.tintColor = selected && !descending ? UIColor(LD.accent) : muted
+        button.descending.tintColor = selected && descending ? UIColor(LD.accent) : muted
         let label = name.isEmpty ? "column \(index + 1)" : name
         button.accessibilityLabel =
             selected && descending
@@ -372,6 +413,9 @@ extension TableSort {
 private final class ColumnHandle: UIControl {
     var change: ((CGFloat) -> Void)?
 
+    // Keep the adjustable accessibility element. Direct touches go through
+    // to the sort button, whose horizontal drags resize this same column.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
     override var canBecomeFirstResponder: Bool { true }
     override var keyCommands: [UIKeyCommand]? {
         [
@@ -389,7 +433,7 @@ private final class ColumnHandle: UIControl {
         isAccessibilityElement = true
         accessibilityTraits = .adjustable
         let bar = UIView()
-        bar.backgroundColor = UIColor(LD.accent).withAlphaComponent(0.65)
+        bar.backgroundColor = UIColor(LD.muted).withAlphaComponent(0.5)
         bar.layer.cornerRadius = 2
         bar.isUserInteractionEnabled = false
         addSubview(bar)
@@ -400,7 +444,7 @@ private final class ColumnHandle: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         subviews.first?.frame = CGRect(
-            x: bounds.midX - 2, y: 10, width: 4, height: bounds.height - 20)
+            x: bounds.maxX - 3, y: 13, width: 3, height: bounds.height - 26)
     }
 
 }
@@ -519,7 +563,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private var handles = [ColumnHandle]()
     private let drag = ColumnDrag()
     private var actions = [UIButton]()
-    private var sortButtons = [UIButton]()
+    private var sortButtons = [TableSortButton]()
     var sort = TableSort()
     var onSort: ((TableSort) -> Void)?
     private var order = [Int]()
@@ -691,7 +735,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 canvas.addSubview(button)
                 canvas.addSubview(label)
                 if rowIndex == 0 {
-                    let control = UIButton(type: .system)
+                    let control = TableSortButton()
                     sort.configure(control, column: column, name: label.text ?? "")
                     control.addTarget(self, action: #selector(sortColumn(_:)), for: .touchUpInside)
                     canvas.addSubview(control)
@@ -745,7 +789,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         }
     }
 
-    @objc private func sortColumn(_ sender: UIButton) {
+    @objc private func sortColumn(_ sender: TableSortButton) {
         guard sortButtons.contains(sender), let rendered, let grid, grid.rows.count == order.count else { return }
         finish()
         sort.cycle(sender.tag)
@@ -837,45 +881,42 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         for row in cells {
             var x = sizes.prefix(columnWindow.lowerBound).reduce(0, +)
             let header = y == 0
-            let compact = header && sizes.allSatisfy { $0 >= 118 + 2 * padding }
-            let extra: CGFloat = header && !compact ? 44 : 0
-            var height: CGFloat = large ? rowHeight : 46 + extra
+            var height: CGFloat = large ? rowHeight : 46
             for (j, cell) in row.enumerated() {
                 let i = j + columnWindow.lowerBound
-                let reserve: CGFloat = compact ? (handles.isEmpty ? 38 : (i == sizes.count - 1 ? 78 : 58)) : 0
-                let width = sizes[i] - 2 * padding - reserve
-                var top: CGFloat = 9
+                let reserve: CGFloat = header ? min(44, max(32, sizes[i] * 0.4)) : padding
+                let inset = header ? min(padding, sizes[i] * 0.09) : padding
+                let width = max(1, sizes[i] - inset - reserve)
+                let line = cell.1.font.lineHeight
+                var top: CGFloat = header ? max(9, (46 - line) / 2) : 9
+                cell.0.frame.origin = CGPoint(x: x, y: y)
                 let images = cell.0.subviews.filter { $0 is TableImageSlot }
                 for slot in images {
-                    let limit = large ? max(1, (108 - extra) / CGFloat(images.count) - 6) : 148
-                    slot.frame = CGRect(x: padding, y: top, width: width, height: min(limit, width))
+                    let limit = large ? max(1, 108 / CGFloat(images.count) - 6) : 148
+                    slot.frame = CGRect(x: inset, y: top, width: width, height: min(limit, width))
                     top += slot.bounds.height + 6
                 }
                 let size = CGSize(width: width, height: .greatestFiniteMagnitude)
                 let editing = active.map { $0.row * widths.count + $0.column == cell.0.tag } ?? false
                 let natural = editing ? (field?.sizeThatFits(size).height ?? 0) : cell.1.sizeThatFits(size).height
-                let h = large ? max(0, min(natural, rowHeight - top - 9 - extra)) : natural
-                cell.1.frame = CGRect(x: x + padding, y: y + top, width: width, height: h)
-                if !large { height = max(height, top + h + 9 + extra) }
+                let h = large ? max(0, min(natural, rowHeight - top - 9)) : natural
+                cell.1.frame = CGRect(x: x + inset, y: y + top, width: width, height: h)
+                if !large { height = max(height, top + h + 9) }
                 x += sizes[i]
-                if y == 0, handles.indices.contains(j) {
-                    handles[j].frame = CGRect(x: x - (i == sizes.count - 1 ? 44 : 22), y: 0, width: 44, height: 46)
-                    handles[j].accessibilityValue = "\(Int(sizes[i].rounded())) points"
+                if header {
+                    let button = sortButtons[j]
+                    button.reservedWidth = reserve
+                    button.frame = CGRect(x: x - 44, y: top + line / 2 - 22, width: 44, height: 44)
+                    button.textBounds = cell.1.frame.offsetBy(dx: -button.frame.minX, dy: -button.frame.minY)
+                    button.setNeedsLayout()
+                    if handles.indices.contains(j) {
+                        handles[j].frame = button.frame
+                        handles[j].accessibilityValue = "\(Int(sizes[i].rounded())) points"
+                    }
                 }
             }
             for (i, cell) in row.enumerated() {
-                cell.0.frame = CGRect(
-                    x: cell.1.frame.minX - padding, y: y, width: sizes[i + columnWindow.lowerBound], height: height)
-            }
-            if header {
-                for (index, button) in sortButtons.enumerated() {
-                    let frame = row[index].0.frame
-                    let inset: CGFloat =
-                        handles.isEmpty ? 0 : (index + columnWindow.lowerBound == sizes.count - 1 ? 44 : 22)
-                    button.frame = CGRect(
-                        x: frame.maxX - 44 - (compact ? inset : 0), y: compact ? 1 : frame.maxY - 44, width: 44,
-                        height: 44)
-                }
+                cell.0.frame.size = CGSize(width: sizes[i + columnWindow.lowerBound], height: height)
             }
             y += height
         }
@@ -944,10 +985,9 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         guard current != nil, let grid, point.y >= 0,
             point.y < contentSize.height - (actions.isEmpty ? 0 : 44)
         else { return nil }
-        if point.y < 46, let index = handles.firstIndex(where: { $0.frame.contains(point) }) {
+        if let index = sortButtons.firstIndex(where: { $0.point(inside: $0.convert(point, from: canvas), with: nil) }) {
             return columnWindow.lowerBound + index
         }
-        if sortButtons.contains(where: { $0.frame.contains(point) }) { return nil }
         guard widths.count == grid.separators.count else { return nil }
         var x: CGFloat = 0
         for i in widths.indices {

@@ -1020,3 +1020,26 @@ test("a width change from another device updates the open sorted table without r
     sortable.replace(separator.text, widths),
   );
 });
+
+test("a centered divider follows the pointer through the transition to sideways scrolling", () => {
+  const { view } = editor("| Name | Notes |\n| --- | --- |\n| Ada | Hello |");
+  view.dom.classList.add("writing-pane");
+  Object.defineProperty(view.dom, "clientWidth", { value: 800 });
+  measure(view, [180, 220]);
+  const wrap = view.dom.querySelector<HTMLElement>(".md-table-preview")!;
+  wrap.querySelector("table")!.getBoundingClientRect = () =>
+    new dom.window.DOMRect(200, 0, 400, 80);
+  const divider = handle(view);
+  pointer(divider, "pointerdown", 380);
+  // Half of the added width goes to the left while the table is centered.
+  pointer(divider, "pointermove", 430);
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "62.5ch");
+  // Once the pane is full, each additional pixel goes to the right.
+  pointer(divider, "pointermove", 632);
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "106.5ch");
+  pointer(divider, "pointerup", 632);
+  assert.deepEqual(
+    parseMarkdownTable(view.state.doc.toString())!.widths,
+    [158, 55],
+  );
+});
