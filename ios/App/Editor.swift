@@ -254,9 +254,7 @@ struct NativeEditor: View {
             Button {
                 appearanceOpen.toggle()
             } label: {
-                Text("aA").frame(width: 32, height: 32)
-                    .background(appearanceOpen ? LD.soft : LD.surface, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LD.line))
+                Text("aA").editorToolbarTile(active: appearanceOpen)
             }.accessibilityLabel("Fonts and appearance")
             HStack(spacing: 0) {
                 Button {
@@ -304,10 +302,11 @@ struct NativeEditor: View {
                 Button {
                     controls.setEditing(!editing)
                 } label: {
-                    Glyph(editing ? "Check" : "PencilSimple", 20)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    Glyph(editing ? "Check" : "PencilSimple", 18)
+                        .editorToolbarTile(active: editing)
+                        .frame(width: 44, height: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
-                .foregroundStyle(LD.accent)
                 .accessibilityLabel(editing ? "Done editing" : "Edit")
                 .accessibilityHint(editing ? "Return to reading" : "Show editing tools")
             } else {
@@ -449,6 +448,16 @@ struct NativeEditor: View {
                 submit(EditorCommand(changes: [change], selection: NSRange(location: caret, length: 0)))
             } catch { controls.problem = error.localizedDescription }
         }
+    }
+}
+
+private extension View {
+    func editorToolbarTile(active: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        return frame(width: 32, height: 32)
+            .foregroundStyle(LD.secondary)
+            .background(active ? LD.soft : LD.surface, in: shape)
+            .overlay(shape.strokeBorder(LD.line))
     }
 }
 
