@@ -5,8 +5,8 @@ import {
 } from "./comment-syntax.ts";
 
 export type TableCell = { text: string; from: number; to: number };
-export const tableColumnMinimum = 72;
-export const tableWidthUnit = 4;
+// Each separator dash represents half the advance of a regular cell zero.
+export const minimumColumnDashes = 18;
 export type MarkdownTable = {
   rows: TableCell[][];
   separator: TableCell[];
@@ -291,13 +291,13 @@ export function tableWidthChanges(source: string, widths: number[]) {
   if (
     !data ||
     widths.length !== data.widths.length ||
-    widths.some((width) => !Number.isFinite(width) || width <= 0)
+    widths.some(
+      (width) => !Number.isInteger(width) || width < minimumColumnDashes,
+    )
   )
     return null;
   return data.separator.flatMap((cell, index) => {
-    const dashes = "-".repeat(
-      Math.max(3, Math.round(widths[index] / tableWidthUnit)),
-    );
+    const dashes = "-".repeat(widths[index]);
     const insert =
       (cell.text.startsWith(":") ? ":" : "") +
       dashes +

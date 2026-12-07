@@ -562,7 +562,6 @@
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
             view.textContainerInset = .zero
-            view.text = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |"
             let controls = EditorControls()
             controls.view = view
             controls.submit = { command in
@@ -570,22 +569,52 @@
             }
             let table = EditorTablePreview()
             view.addSubview(table)
-            func render() throws {
+            func render(_ size: Int) throws -> [UIView] {
                 let mark = try XCTUnwrap(EditorMark.parse(view.text).first { $0.kind == .table })
                 XCTAssertTrue(
                     table.update(
-                        view, mark: mark, style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"),
+                        view, mark: mark, style: EditorStyle(format: "md", size: size, face: "JetBrains Mono"),
                         controls: controls, inline: []))
+                return table.subviews.flatMap(\.subviews).filter { $0.accessibilityLabel?.hasPrefix("Row 2,") == true }
             }
-            try render()
+            let fluid = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |"
+            view.text = fluid
+            let first = try XCTUnwrap(render(15).first)
+            XCTAssertTrue(table.touchesShouldCancel(in: first))
+            XCTAssertEqual(table.divider(at: CGPoint(x: first.frame.maxX - 6, y: first.frame.midY)), 0)
+            XCTAssertNil(table.divider(at: CGPoint(x: first.frame.midX, y: first.frame.midY)))
+            table.resize(0, delta: 50, commit: false)
+            XCTAssertGreaterThan(table.contentSize.width, 360)
+            table.resize(0, delta: 0, commit: true)
+            XCTAssertEqual(table.contentSize.width, 360)
+            XCTAssertEqual(view.text, fluid)
+
+            let dashes = String(repeating: "-", count: 40)
+            view.text =
+                "| A | B | C |\n| \(dashes) | \(dashes) | \(dashes) |\n| 0000000000000000 | 00000000000000000 | 3 |"
+            var zero: CGFloat = 0
+            for size in [15, 23] {
+                let row = try render(size)
+                let cell = try XCTUnwrap(row.first)
+                let labels = table.subviews.flatMap(\.subviews).compactMap { $0 as? UILabel }
+                let label = try XCTUnwrap(labels.first { $0.text == "0000000000000000" })
+                let advance = ("0" as NSString).size(withAttributes: [.font: label.font!]).width
+                XCTAssertGreaterThan(advance, zero)
+                zero = advance
+                XCTAssertEqual(cell.frame.width, 20 * zero, accuracy: 0.01)
+                let longer = try XCTUnwrap(labels.first { $0.text == "00000000000000000" })
+                let available = CGSize(width: label.frame.width, height: .greatestFiniteMagnitude)
+                XCTAssertLessThan(label.sizeThatFits(available).height, 1.5 * label.font.lineHeight)
+                XCTAssertGreaterThan(longer.sizeThatFits(available).height, 1.5 * label.font.lineHeight)
+            }
             let handle = try XCTUnwrap(
                 table.subviews.flatMap(\.subviews).first { $0.accessibilityLabel == "Resize column 1" })
             handle.accessibilityIncrement()
-            try render()
-            let row = table.subviews.flatMap(\.subviews).filter { $0.accessibilityLabel?.hasPrefix("Row 2,") == true }
-            XCTAssertEqual(row.map { $0.frame.width }, [136, 120, 120])
-            XCTAssertEqual(row.map { $0.frame.minX }, [0, 136, 256])
-            XCTAssertEqual(table.contentSize.width, 376)
+            XCTAssertTrue(view.text.contains("| \(dashes)---- | \(dashes) | \(dashes) |"))
+            let row = try render(23)
+            XCTAssertEqual(row.map { $0.frame.width }, [22 * zero, 20 * zero, 20 * zero])
+            XCTAssertEqual(row.map { $0.frame.minX }, [0, 22 * zero, 42 * zero])
+            XCTAssertEqual(table.contentSize.width, 62 * zero)
         }
 
         func testTableDraftPreservesInlineMarkupAcrossEdits() {
@@ -738,8 +767,8 @@
                 try grid().rows.map { $0.map(\.text) }, [["", "B", ""], ["🥭", "A|B C", ""], ["", "", ""]])
             XCTAssertEqual(try grid().separators.map(\.text), [":---", "---:", "---"])
             XCTAssertTrue(source.hasSuffix("\n"))
-            XCTAssertEqual(try grid().widths(page: 360), [120, 120, 120])
-            XCTAssertEqual(try grid().widths(page: 100), [72, 72, 72])
+            XCTAssertEqual(try grid().widths(page: 360, unit: 4), [120, 120, 120])
+            XCTAssertEqual(try grid().widths(page: 100, unit: 4), [72, 72, 72])
         }
 
         func testTableEditsRetainTrailingConversation() throws {
@@ -873,7 +902,8 @@
             let map = try EditorProjection.parse(original, plain: false)
             let source = map.display(original) as NSString
             let table = try XCTUnwrap(EditorGrid(source, range: NSRange(location: 0, length: source.length)))
-            let command = try XCTUnwrap(table.resized([80, 120], map: map, selection: NSRange(location: 0, length: 0)))
+            let command = try XCTUnwrap(
+                table.resized([80, 120], unit: 4, map: map, selection: NSRange(location: 0, length: 0)))
             XCTAssertEqual(command.changes.count, 2)
             let replica = try Replica()
             _ = try replica.edit(TextEdit(range: NSRange(location: 0, length: 0), text: original))
@@ -885,7 +915,7 @@
             XCTAssertEqual(try replica.text(), expected)
             XCTAssertEqual(replica.resolve(anchor), (expected as NSString).range(of: "apple").location)
             let split = EditorProjection(hidden: [NSRange(location: source.range(of: "---").location + 1, length: 8)])
-            XCTAssertNil(table.resized([80, 120], map: split, selection: NSRange()))
+            XCTAssertNil(table.resized([80, 120], unit: 4, map: split, selection: NSRange()))
         }
 
         func testLinksStayInsideListingAndOnlyOpenWebURLs() {

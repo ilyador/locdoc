@@ -2129,6 +2129,13 @@ button:hover {
   font-size: var(--ui-body-size);
   color: var(--muted);
 }
+/* Resolve this length in the regular table font before bold headings or
+   inline formatting can change the advance of a zero. */
+@property --table-inset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 13px;
+}
 /* Start at the text edge. Halfway through the far gutter, use both gutters
    until the pane is full. Keep dragDistance in table-layout.ts in sync. */
 .md-table-preview {
@@ -2144,6 +2151,16 @@ button:hover {
     calc(100% - var(--table-window) - var(--table-start));
   padding-block: 14px 20px;
   cursor: auto;
+  font-size: 0.9em;
+}
+.md-table-preview:not(.md-csv) {
+  --table-inset: calc(1.5ch + 0.5px);
+}
+.md-table-measure {
+  position: absolute;
+  visibility: hidden;
+  inline-size: 1ch;
+  block-size: 0;
 }
 .md-table-preview.has-column-widths {
   --table-window: min(var(--table-min), var(--table-space, 100%));
@@ -2191,7 +2208,7 @@ button:hover {
   table-layout: fixed;
   inline-size: 100%;
   min-inline-size: var(--table-min);
-  font-size: 0.9em;
+  font-size: inherit;
   line-height: 1.65;
   color: var(--text);
 }
@@ -2282,7 +2299,7 @@ th[aria-sort="descending"] .md-table-sort::before {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 46px;
-  padding: 9px 13px;
+  padding: 9px var(--table-inset, 13px);
   text-align: inherit;
   line-height: inherit;
   white-space: pre-wrap;

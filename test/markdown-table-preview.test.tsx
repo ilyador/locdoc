@@ -416,7 +416,7 @@ test("the outer handle grows a table beyond the page and persists its width acro
   assert.deepEqual(data.widths, [45, 555]);
   const reopened = editor(saved, false).view;
   const wrap = reopened.dom.querySelector<HTMLElement>(".md-table-preview")!;
-  assert.equal(wrap.style.getPropertyValue("--table-min"), "2400px");
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "300ch");
   assert.ok(wrap.querySelector(".md-table-scroll table"));
   assert.equal(undo(view), true);
   assert.equal(view.state.doc.toString(), source);
@@ -939,7 +939,7 @@ test("dragging a middle divider moves every following column at its existing wid
   pointer(divider, "pointerdown", 280);
   pointer(divider, "pointermove", 400);
   const wrap = view.dom.querySelector<HTMLElement>(".md-table-preview")!;
-  assert.equal(wrap.style.getPropertyValue("--table-min"), "840px");
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "105ch");
   pointer(divider, "pointerup", 400);
   const saved = view.state.doc.toString();
   assert.deepEqual(parseMarkdownTable(saved)!.widths, [30, 70, 50, 60]);
@@ -948,7 +948,7 @@ test("dragging a middle divider moves every following column at its existing wid
     reopened.dom
       .querySelector<HTMLElement>(".md-table-preview")!
       .style.getPropertyValue("--table-min"),
-    "840px",
+    "105ch",
   );
 });
 
@@ -977,5 +977,46 @@ test("editing a pipe-free first heading keeps the sort as Markdown gains outer d
   assert.equal(
     view.dom.querySelector("th[aria-sort]")?.getAttribute("aria-sort"),
     "ascending",
+  );
+});
+
+test("the same character drag saves identical Markdown at different font sizes", () => {
+  const resize = (zero: number) => {
+    const { view } = editor(
+      "| Name | Notes |\n| :--- | ---: |\n| Ada | Hello |",
+    );
+    measure(view, [16 * zero, 25 * zero]);
+    const ruler = view.dom.querySelector<HTMLElement>(".md-table-measure")!;
+    ruler.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, zero, 1);
+    const divider = handle(view);
+    pointer(divider, "pointerdown", 16 * zero);
+    pointer(divider, "pointermove", 20 * zero);
+    pointer(divider, "pointerup", 20 * zero);
+    const saved = view.state.doc.toString();
+    const parsed = parseMarkdownTable(saved)!;
+    assert.deepEqual(parsed.widths, [40, 50]);
+    assert.deepEqual(parsed.align, ["left", "right"]);
+    const reopened = editor(saved, false).view;
+    const wrap = reopened.dom.querySelector<HTMLElement>(".md-table-preview")!;
+    assert.equal(wrap.style.getPropertyValue("--table-min"), "45ch");
+    return saved;
+  };
+  assert.equal(resize(8), resize(12.5));
+});
+
+test("a width change from another device updates the open sorted table without rewriting its cells", () => {
+  const { view } = editor(sortable, false);
+  sortBy(view, 1);
+  const separator = view.state.doc.line(2);
+  const widths = `| ${"-".repeat(40)} | ${"-".repeat(50)} |`;
+  view.dispatch({
+    changes: { from: separator.from, to: separator.to, insert: widths },
+  });
+  const wrap = view.dom.querySelector<HTMLElement>(".md-table-preview")!;
+  assert.equal(wrap.style.getPropertyValue("--table-min"), "45ch");
+  assert.deepEqual(names(view), ["Ada", "Zed", "Ben"]);
+  assert.equal(
+    view.state.doc.toString(),
+    sortable.replace(separator.text, widths),
   );
 });

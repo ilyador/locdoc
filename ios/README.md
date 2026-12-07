@@ -8,7 +8,9 @@ The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixb
 
 ## Markdown tables
 
-Tap a cell to edit its text in place. Long text wraps as you type. Drag a header divider to widen a column and push the following columns to the right, swipe sideways to reach wider columns, and use **+ Row** or **+ Column** below the table to extend it. The document stays ordinary Markdown.
+Tap a cell to edit its text in place. Long text wraps as you type. Drag a header grip or a column border to resize. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Use **+ Row** or **+ Column** below the table to extend it.
+
+Widths travel with the Markdown file. Each separator dash in a resized table represents half the width of a `0` in the current table font, including padding in the total column width.
 
 Tap a header’s sort arrows in a Markdown table or CSV preview to cycle through ascending, descending and original order. Empty cells stay last while sorted. Sorting changes only your view. Edits still go to the original row.
 

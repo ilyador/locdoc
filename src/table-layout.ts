@@ -1,17 +1,12 @@
-import {
-  type MarkdownTable,
-  tableColumnMinimum,
-  tableWidthUnit,
-} from "./markdown-table";
+import { type MarkdownTable, minimumColumnDashes } from "./markdown-table";
 
-// Move only this divider's column. Snap the preview to the same four-pixel
-// steps stored in Markdown so releasing the pointer doesn't shift the grid.
+// Keep both preview and commit in whole dashes. Only the first resize of
+// a fluid table needs to convert neighboring widths from layout pixels.
 function resized(widths: number[], index: number, delta: number) {
   return widths.map((width, i) =>
     Math.max(
-      tableColumnMinimum,
-      Math.round((width + (index === i ? delta : 0)) / tableWidthUnit) *
-        tableWidthUnit,
+      minimumColumnDashes,
+      Math.round(width + (index === i ? delta : 0)),
     ),
   );
 }
@@ -45,29 +40,36 @@ export function setupTableLayout(
   const columns = data.widths.map(() => doc.createElement("col"));
   group.append(...columns);
   table.prepend(group);
-  const apply = (widths: number[], unit: number) => {
+  const apply = (widths: number[]) => {
     const total = widths.reduce((a, b) => a + b, 0);
     const narrowest = widths.reduce((a, b) => Math.min(a, b));
     // Preserve every column's minimum even for hand-written, uneven dashes.
-    const minimum = total * Math.max(unit, tableColumnMinimum / narrowest);
-    wrap.style.setProperty("--table-min", `${minimum}px`);
-    // A manual resize gives every column a full pixel width. Short Markdown
-    // separators still describe proportions that stretch to the text width.
+    const minimum = total * Math.max(1, minimumColumnDashes / narrowest);
+    wrap.style.setProperty("--table-min", `${minimum / 2}ch`);
     wrap.classList.toggle(
       "has-column-widths",
-      narrowest * unit >= tableColumnMinimum,
+      narrowest >= minimumColumnDashes,
     );
     columns.forEach(
       (col, index) => (col.style.width = `${(100 * widths[index]) / total}%`),
     );
   };
-  apply(data.widths, tableWidthUnit);
+  apply(data.widths);
   if (!editable) return () => {};
 
   const sign = () => (wrap.dir === "rtl" ? -1 : 1);
   const headers = Array.from(table.tHead!.rows[0].cells);
-  const widths = () =>
-    headers.map((cell) => cell.getBoundingClientRect().width);
+  // CSS tracks zoom, font changes and late font loads for all tables. Read
+  // its current zero advance only when converting a gesture to dash counts.
+  const ruler = doc.createElement("span");
+  ruler.className = "md-table-measure";
+  ruler.setAttribute("aria-hidden", "true");
+  wrap.append(ruler);
+  const dashSize = () => (ruler.getBoundingClientRect().width || 8) / 2;
+  const widths = (unit: number) =>
+    data.widths.every((width) => width >= minimumColumnDashes)
+      ? data.widths
+      : headers.map((cell) => cell.getBoundingClientRect().width / unit);
   let drag: {
     handle: HTMLElement;
     index: number;
@@ -76,6 +78,7 @@ export function setupTableLayout(
     startX: number;
     startScroll: number;
     distance: (movement: number) => number;
+    unit: number;
     widths: number[];
     next: number[];
   } | null = null;
@@ -92,7 +95,7 @@ export function setupTableLayout(
       last.handle.releasePointerCapture(last.pointer);
     if (save && isCurrent() && last.next !== last.widths) commit(last.next);
     else {
-      apply(data.widths, tableWidthUnit);
+      apply(data.widths);
       scroll.scrollLeft = last.startScroll;
     }
   }
@@ -102,11 +105,15 @@ export function setupTableLayout(
     const movement = sign() * (drag.x - drag.startX);
     if (!movement) {
       drag.next = drag.widths;
-      apply(data.widths, tableWidthUnit);
+      apply(data.widths);
       return;
     }
-    drag.next = resized(drag.widths, drag.index, drag.distance(movement));
-    apply(drag.next, 1);
+    drag.next = resized(
+      drag.widths,
+      drag.index,
+      drag.distance(movement) / drag.unit,
+    );
+    apply(drag.next);
   }
 
   // Keep dragging past either visible edge, including when the outer handle
@@ -159,7 +166,8 @@ export function setupTableLayout(
       if (drag || event.button !== 0 || !isCurrent()) return;
       event.preventDefault();
       event.stopPropagation();
-      const start = widths();
+      const unit = dashSize();
+      const start = widths(unit);
       drag = {
         handle,
         index,
@@ -167,6 +175,7 @@ export function setupTableLayout(
         x: event.clientX,
         startX: event.clientX,
         startScroll: scroll.scrollLeft,
+        unit,
         distance: dragDistance(wrap, table.getBoundingClientRect().width),
         widths: start,
         next: start,
@@ -200,9 +209,9 @@ export function setupTableLayout(
       event.stopPropagation();
       commit(
         resized(
-          widths(),
+          widths(dashSize()),
           index,
-          sign() * (event.key === "ArrowRight" ? 16 : -16),
+          sign() * (event.key === "ArrowRight" ? 4 : -4),
         ),
         index,
       );

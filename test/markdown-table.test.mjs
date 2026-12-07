@@ -77,7 +77,7 @@ test("picker dimensions produce valid Markdown including a header-only table", (
 
 test("column widths round-trip as ordinary Markdown without changing contents or alignment", () => {
   const source = "Name | Note\n :--- | ---: \nAda | one \\| two";
-  const changes = tableWidthChanges(source, [280, 120]);
+  const changes = tableWidthChanges(source, [70, 30]);
   let resized = source;
   for (const change of changes.toReversed())
     resized =

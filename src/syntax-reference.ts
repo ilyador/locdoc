@@ -173,7 +173,7 @@ const markdown: SyntaxReference = {
               " |",
             ],
             meaning:
-              "Edit cells in place. Use a header arrow to sort up, down or back to file order. Drag a header edge to resize. Add rows or columns below.",
+              "Edit cells in place. Use a header arrow to sort up, down or back to file order. Drag a divider to resize. Two separator dashes store one character width. Add rows or columns below.",
           },
           {
             source: ["---"],
