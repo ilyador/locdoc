@@ -76,6 +76,13 @@ struct NativeEditor: View {
                 if !trashed {
                     toolbar
                     LD.line.frame(height: 1)
+                    if session.editable, format == "md", let bar = controls.tableBar {
+                        TableBarHost(bar: bar)
+                            .id(ObjectIdentifier(bar))
+                            .frame(height: 48)
+                            .background(LD.surface)
+                        LD.line.frame(height: 1)
+                    }
                 }
                 let wide = area.size.width > 850
                 let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
@@ -411,8 +418,15 @@ struct NativeEditor: View {
     }
 }
 
+private struct TableBarHost: UIViewRepresentable {
+    let bar: TableActionBar
+    func makeUIView(context: Context) -> TableActionBar { bar }
+    func updateUIView(_ view: TableActionBar, context: Context) {}
+}
+
 @MainActor @Observable
 final class EditorControls {
+    var tableBar: TableActionBar?
     @ObservationIgnored var saveReading: (() -> Void)?
     @ObservationIgnored var submit: ((EditorCommand) -> Void)?
     @ObservationIgnored private(set) var editingTableAt: Int?

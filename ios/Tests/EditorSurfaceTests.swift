@@ -638,6 +638,64 @@
         }
 
         @MainActor
+        func testResizePreviewKeepsWrappedHeightAndScrollAcrossRepaint() throws {
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+            let narrow = String(repeating: "-", count: 18)
+            let wide = String(repeating: "-", count: 62)
+            view.text =
+                "| Item | Note |\n| \(narrow) | \(wide) |\n| [A long item name that wraps over many lines](https://example.org) | Ready |"
+            let controls = EditorControls()
+            controls.view = view
+            controls.submit = { command in
+                for edit in command.changes { view.textStorage.replaceCharacters(in: edit.range, with: edit.text) }
+            }
+            let table = EditorTablePreview()
+            view.addSubview(table)
+            func render(links: Bool) throws {
+                let marks = try EditorMark.parse(view.text)
+                let mark = try XCTUnwrap(marks.first { $0.kind == .table })
+                XCTAssertTrue(
+                    table.update(
+                        view, mark: mark,
+                        style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"),
+                        controls: controls, inline: links ? marks.filter { $0.kind == .link } : []))
+            }
+            try render(links: false)
+            let cell = try XCTUnwrap(
+                table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
+                    $0.accessibilityLabel == "Row 2, column 2, Ready"
+                })
+            cell.sendActions(for: .touchUpInside)
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            table.textViewDidEndEditing(field)
+            let bar = try XCTUnwrap(controls.tableBar)
+            let height = table.bounds.height
+            let width = table.contentSize.width
+            table.resize(0, delta: 225, commit: false)
+            let preview = table.contentSize
+            XCTAssertLessThan(preview.height, height)
+            XCTAssertEqual(table.bounds.height, preview.height, accuracy: 0.01)
+            table.contentOffset.x = 120
+            try render(links: true)
+            XCTAssertEqual(table.contentSize.width, preview.width, accuracy: 0.01)
+            XCTAssertEqual(table.contentOffset.x, 120, accuracy: 0.01)
+            XCTAssertEqual(table.bounds.height, table.contentSize.height, accuracy: 0.01)
+            table.resize(0, delta: 225, commit: true)
+            try render(links: true)
+            XCTAssertEqual(table.contentSize.width, preview.width, accuracy: 0.01)
+            XCTAssertEqual(table.contentOffset.x, 120, accuracy: 0.01)
+            XCTAssertTrue(controls.tableBar === bar)
+            let committed = table.bounds.height
+            table.resize(0, delta: -225, commit: false)
+            XCTAssertEqual(table.contentSize.width, width, accuracy: 1)
+            XCTAssertGreaterThan(table.bounds.height, committed)
+            XCTAssertEqual(table.bounds.height, table.contentSize.height, accuracy: 0.01)
+            table.resize(0, delta: 0, commit: true)
+            XCTAssertEqual(table.bounds.height, committed, accuracy: 0.01)
+        }
+
+        @MainActor
         func testWideningFirstColumnPushesEveryFollowingColumn() throws {
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
@@ -661,7 +719,8 @@
             view.text = fluid
             let first = try XCTUnwrap(render(15).first)
             XCTAssertTrue(table.touchesShouldCancel(in: first))
-            XCTAssertEqual(table.divider(at: CGPoint(x: first.frame.maxX - 6, y: first.frame.midY)), 0)
+            XCTAssertNil(table.divider(at: CGPoint(x: first.frame.maxX - 6, y: first.frame.midY)))
+            XCTAssertEqual(table.divider(at: CGPoint(x: first.frame.maxX - 6, y: 22)), 0)
             XCTAssertNil(table.divider(at: CGPoint(x: first.frame.midX, y: first.frame.midY)))
             table.resize(0, delta: 50, commit: false)
             XCTAssertGreaterThan(table.contentSize.width, 360)
@@ -957,7 +1016,8 @@
             }
             func tap(_ label: String) throws {
                 let buttons = try table().subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
-                let button = try XCTUnwrap(buttons.first { $0.accessibilityLabel == label })
+                let button = try XCTUnwrap(
+                    (buttons + (surface.controls.tableBar?.buttons ?? [])).first { $0.accessibilityLabel == label })
                 button.sendActions(for: .touchUpInside)
             }
             try await Task.sleep(for: .milliseconds(150))
@@ -1009,12 +1069,13 @@
             }
             func button(_ name: String) throws -> UIButton {
                 try XCTUnwrap(
-                    table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }.first {
-                        $0.accessibilityLabel == name
-                    })
+                    (table.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+                        + (controls.tableBar?.buttons ?? [])).first {
+                            $0.accessibilityLabel == name
+                        })
             }
             try render()
-            XCTAssertTrue(try button("Remove row").isHidden)
+            XCTAssertNil(controls.tableBar)
             try button("Sort Qty ascending").sendActions(for: .touchUpInside)
             let selected = try button("Row 2, column 1, Apple")
             selected.sendActions(for: .touchUpInside)
@@ -1022,7 +1083,12 @@
             table.textViewDidEndEditing(field)
             let remove = try button("Remove row")
             XCTAssertFalse(remove.isHidden)
-            XCTAssertLessThanOrEqual(try button("Remove column").frame.maxX, table.bounds.maxX)
+            let bar = try XCTUnwrap(controls.tableBar)
+            bar.frame = CGRect(x: 0, y: 0, width: 320, height: 48)
+            bar.layoutIfNeeded()
+            XCTAssertEqual(bar.buttons.count, 4)
+            XCTAssertTrue(bar.buttons.allSatisfy { bar.bounds.contains($0.frame) && $0.bounds.width >= 44 })
+            XCTAssertFalse(bar.isDescendant(of: table))
             let normal = selected.backgroundColor
             remove.sendActions(for: .touchDown)
             XCTAssertNotEqual(selected.backgroundColor, normal)
@@ -1030,6 +1096,7 @@
             remove.sendActions(for: .touchCancel)
             XCTAssertEqual(selected.backgroundColor, normal)
             remove.sendActions(for: .touchUpInside)
+            XCTAssertTrue(controls.tableBar === bar)
             XCTAssertFalse(view.text.contains("Apple"))
             XCTAssertTrue(view.text.contains("Pear"))
             try render()
@@ -1045,7 +1112,7 @@
             try button("Remove row").sendActions(for: .touchUpInside)
             XCTAssertEqual(view.text, before)
             try render()
-            XCTAssertFalse(table.subviews.flatMap(\.subviews).contains { $0.accessibilityLabel == "Remove row" })
+            XCTAssertNil(controls.tableBar)
         }
 
         func testTableEditsRetainTrailingConversation() throws {
@@ -1112,7 +1179,7 @@
             try render()
             XCTAssertTrue(field.superview === table)
             XCTAssertTrue(view.text.contains("one\\|two"))
-            let column = try XCTUnwrap(buttons().first { $0.accessibilityLabel == "Add column" })
+            let column = try XCTUnwrap(controls.tableBar?.buttons.first { $0.accessibilityLabel == "Add column" })
             column.sendActions(for: .touchUpInside)
             try render()
             let added = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
@@ -1121,7 +1188,7 @@
             view.isEditable = false
             try render()
             XCTAssertNil(added.superview)
-            XCTAssertFalse(buttons().contains { $0.accessibilityLabel == "Add row" })
+            XCTAssertNil(controls.tableBar)
         }
 
         func testTableCellOffsetsRetainEscapesAndUTF16() throws {

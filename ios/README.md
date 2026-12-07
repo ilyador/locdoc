@@ -8,7 +8,9 @@ The owner sign-in connects to the configured Locdoc host at `https://locdoc.sixb
 
 ## Markdown tables
 
-Tap a cell to edit its text in place. Long text wraps as you type. Tap below the last table to continue writing in a paragraph. Drag a column border to resize. You can also drag the header arrows sideways, which gives you more room at the screen edge. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Use **+ Row** or **+ Column** below the table to extend it.
+Tap a cell to edit its text in place. Long text wraps as you type. Tap below the last table to continue writing in a paragraph. Selecting a cell opens a second toolbar row. Use the minus and plus buttons beside **Row** or **Column** to remove or add one. Undo restores a removal. Tap in the document outside the table to hide these controls.
+
+Drag a divider in the header row to resize. You can also drag the header arrows sideways, which gives you more room at the screen edge. Hold the drag near the right edge to keep widening the column. Swipe sideways to see the rest of a wide table. Swiping across a body divider scrolls the table.
 
 Widths travel with the Markdown file. Each separator dash in a resized table represents half the width of a `0` in the current table font, including padding in the total column width.
 

@@ -60,8 +60,14 @@ private final class WritingView: UITextView {
         // first layout. Don't depend on scrolling or a syntax change to
         // paint the initial page. Rotation also changes wrapping and margins.
         guard viewport != bounds.size else { return }
+        let shrinking = bounds.height < viewport.height
         viewport = bounds.size
         (delegate as? EditorSurface.Coordinator)?.invalidate()
+        // The contextual toolbar and keyboard can arrive in separate layouts
+        // after the cell took focus. Leave ordinary user scrolling alone.
+        if shrinking {
+            for case let table as EditorTablePreview in subviews { table.revealCaret() }
+        }
     }
 
     var pastedDestination: ((String) -> String?)?
@@ -168,12 +174,14 @@ struct EditorSurface: UIViewRepresentable {
             coordinator.session.select(nil)
             coordinator.controls.saveReading = nil
             coordinator.controls.submit = nil
+            coordinator.controls.tableBar = nil
             coordinator.controls.view = nil
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, @preconcurrency
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate,
+        @preconcurrency
         NSTextStorageDelegate
     {
         let session: SyncSession

@@ -617,6 +617,62 @@ private final class ColumnDrag: NSObject, UIGestureRecognizerDelegate {
     }
 }
 
+// Lives in the editor toolbar so even a wide or deeply scrolled table
+// keeps both pairs of actions within reach.
+@MainActor
+final class TableActionBar: UIView {
+    private(set) var buttons = [UIButton]()
+    private var labels = [UILabel]()
+    private let divider = UIView()
+
+    func add(_ button: UIButton, title: String) {
+        if buttons.isEmpty {
+            divider.backgroundColor = UIColor(LD.line)
+            addSubview(divider)
+        }
+        if buttons.count.isMultiple(of: 2) {
+            let label = UILabel()
+            label.text = title
+            label.font = .preferredFont(forTextStyle: .subheadline)
+            label.adjustsFontForContentSizeCategory = true
+            label.adjustsFontSizeToFitWidth = true
+            label.textColor = UIColor(LD.secondary)
+            labels.append(label)
+            addSubview(label)
+        }
+        buttons.append(button)
+        addSubview(button)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard buttons.count == 4 else { return }
+        let target: CGFloat = 44
+        let labelGap: CGFloat = 8
+        let fixed = target * CGFloat(buttons.count) + labelGap * CGFloat(labels.count)
+        let natural = labels.map { ceil($0.intrinsicContentSize.width) }
+        let total = natural.reduce(0, +)
+        let available = max(0, bounds.width - fixed - 16)
+        let gap = min(16, max(4, (available - total) / 2))
+        let scale = min(1, max(0, available - 2 * gap) / max(1, total))
+        let sizes = natural.map { floor($0 * scale) }
+        var x = floor((bounds.width - sizes.reduce(0, +) - fixed - 2 * gap) / 2)
+        for i in labels.indices {
+            if i == 1 {
+                x += gap
+                divider.frame = CGRect(x: x, y: bounds.midY - 10, width: 1, height: 20)
+                x += gap
+            }
+            labels[i].frame = CGRect(x: x, y: 0, width: sizes[i], height: bounds.height)
+            x += sizes[i] + labelGap
+            for button in buttons[(2 * i)...(2 * i + 1)] {
+                button.frame = CGRect(x: x, y: bounds.midY - target / 2, width: target, height: target)
+                x += target
+            }
+        }
+    }
+}
+
 @MainActor
 final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private weak var editor: UITextView?
@@ -625,14 +681,13 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private var handles = [ColumnHandle]()
     private let drag = ColumnDrag()
     private enum Action: Int, CaseIterable {
-        case addRow, removeRow, addColumn, removeColumn
+        case removeRow, addRow, removeColumn, addColumn
 
         var column: Bool { self == .addColumn || self == .removeColumn }
         var removes: Bool { self == .removeRow || self == .removeColumn }
         var title: String { column ? "Column" : "Row" }
-        var width: CGFloat { column ? 82 : 64 }
     }
-    private var actions = [UIButton]()
+    private let bar = TableActionBar()
     private var selected: (row: Int, column: Int)?
     private var pressed: Action?
     private var sortButtons = [TableSortButton]()
@@ -647,6 +702,9 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private var original = ""
     private var range = NSRange()
     private var widths = [CGFloat]()
+    // Widths in the document stay the drag baseline. TextKit can request
+    // several repaints before the user lifts their finger or a commit lands.
+    private var preview: [CGFloat]?
     private var bodyFont = UIFont.preferredFont(forTextStyle: .body)
     private var unit: CGFloat = 1
     private var padding: CGFloat { unit * 3 + 1 }
@@ -703,9 +761,10 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         // A syntax scan can finish as the keyboard closes. Keep the pending
         // drag alive across that repaint, but cancel on conflicting edits.
         if mark.range != range || !original.utf8.elementsEqual(text.utf8) || !view.isEditable
-            || rendered?.style != style
+            || rendered?.style != style || rendered?.width != view.bounds.width
         {
             drag.cancel()
+            preview = nil
         }
         if !view.isEditable || !original.utf8.elementsEqual(text.utf8) { clearSelection() }
         drag.install(self, editor: view)
@@ -741,12 +800,13 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 x: widths.prefix(pending.column).reduce(0, +),
                 y: CGFloat(order.firstIndex(of: pending.row) ?? pending.row) * rowHeight)
         }
-        let maxX = max(0, widths.reduce(0, +) - view.bounds.width)
+        let displayed = preview ?? widths
+        let maxX = max(0, displayed.reduce(0, +) - view.bounds.width)
         offset.x = min(maxX, max(0, offset.x))
         offset.y = large ? min(max(0, CGFloat(grid.rows.count) * rowHeight - 440), max(0, offset.y)) : 0
         (rowWindow, columnWindow) = visibleCells(offset, width: view.bounds.width, rows: grid.rows.count)
         build(grid.rows, separators: grid.separators, style: style, inline: inline, editable: view.isEditable)
-        let fullHeight = arrange(widths)
+        let fullHeight = arrange(displayed)
         let height = large ? min(fullHeight, 440) : fullHeight
         let width = min(view.bounds.width, contentSize.width)
         frame = CGRect(
@@ -771,10 +831,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         _ rows: [[EditorGrid.Cell]], separators: [EditorGrid.Cell], style: EditorStyle,
         inline: [EditorMark], editable: Bool
     ) {
-        // Keep the pressed button mounted if a keyboard blur reorders a
-        // sorted table or a syntax scan finishes before touch-up.
-        if !editable { actions.removeAll() }
-        for item in canvas.subviews where !actions.contains(where: { $0 === item }) { item.removeFromSuperview() }
+        for item in canvas.subviews { item.removeFromSuperview() }
         if canvas.superview == nil { addSubview(canvas) }
         cells.removeAll()
         handles.removeAll()
@@ -844,7 +901,6 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 handles.append(handle)
                 canvas.addSubview(handle)
             }
-            if actions.isEmpty { installActions() }
             showSelection()
         }
     }
@@ -855,17 +911,12 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             config.image = UIImage(systemName: action.removes ? "minus" : "plus")
             config.preferredSymbolConfigurationForImage = .init(pointSize: 12, weight: .semibold)
             config.contentInsets = .init(top: 0, leading: 3, bottom: 0, trailing: 3)
-            config.imagePadding = 4
-            config.title = action.title
-            config.titleTextAttributesTransformer = .init { attributes in
-                var next = attributes
-                next.font = .systemFont(ofSize: 14, weight: .medium)
-                return next
-            }
+            config.background.backgroundColor = UIColor(LD.subtle)
+            config.background.backgroundInsets = .init(top: 5, leading: 2, bottom: 5, trailing: 2)
+            config.background.cornerRadius = 8
             config.baseForegroundColor = UIColor(action.removes ? LD.secondary : LD.accent)
             let button = UIButton(configuration: config)
             button.accessibilityLabel = (action.removes ? "Remove " : "Add ") + action.title.lowercased()
-            button.titleLabel?.adjustsFontSizeToFitWidth = true
             if action.removes {
                 button.addAction(
                     UIAction { [weak self] _ in
@@ -882,25 +933,32 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 UIAction { [weak self] _ in
                     guard let self else { return }
                     pressed = nil
+                    guard controls?.tableBar === bar, selected != nil, pending == nil, current != nil,
+                        field?.markedTextRange == nil
+                    else { return }
                     if action.removes { remove(column: action.column) } else { append(column: action.column) }
                 }, for: .touchUpInside)
-            actions.append(button)
-            canvas.addSubview(button)
+            bar.add(button, title: action.title)
         }
     }
 
     func clearSelection() {
         guard selected != nil || pressed != nil else { return }
         selected = nil
+        pending = nil
         pressed = nil
         showSelection()
     }
 
     private func showSelection() {
-        guard actions.count == Action.allCases.count else { return }
-        for action in Action.allCases where action.removes {
-            let control = actions[action.rawValue]
-            control.isHidden = selected == nil
+        if selected != nil {
+            if bar.buttons.isEmpty { installActions() }
+            if controls?.tableBar !== bar { controls?.tableBar = bar }
+        } else if controls?.tableBar === bar {
+            controls?.tableBar = nil
+        }
+        for action in Action.allCases where action.removes && !bar.buttons.isEmpty {
+            let control = bar.buttons[action.rawValue]
             control.isEnabled = selected.map { action.column ? widths.count > 1 : $0.row > 0 } ?? false
         }
         guard !widths.isEmpty else { return }
@@ -918,20 +976,6 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             cell.layer.borderWidth = chosen ? 1 : 0.5
             let border = removing ? UIColor.systemRed : UIColor(chosen ? LD.accent : LD.line)
             cell.layer.borderColor = border.resolvedColor(with: traitCollection).cgColor
-        }
-        layoutActions()
-    }
-
-    private func layoutActions() {
-        guard actions.count == Action.allCases.count else { return }
-        let available = min(canvas.bounds.width, bounds.width)
-        let scale = min(1, available / Action.allCases.reduce(0) { $0 + $1.width })
-        var x = bounds.minX
-        for action in Action.allCases {
-            let button = actions[action.rawValue]
-            guard !button.isHidden else { continue }
-            button.frame = CGRect(x: x, y: canvas.bounds.height - 44, width: action.width * scale, height: 44)
-            x += button.bounds.width
         }
     }
 
@@ -1083,14 +1127,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             y += height
         }
         if large { y = CGFloat(grid?.rows.count ?? 0) * rowHeight }
-        var width = total
-        if !actions.isEmpty, let editor {
-            let page = editor.bounds.width - editor.textContainerInset.left - editor.textContainerInset.right
-            width = max(total, min(page, Action.allCases.reduce(0) { $0 + $1.width }))
-            y += 44
-        }
-        canvas.frame = CGRect(x: 0, y: 0, width: width, height: y)
-        layoutActions()
+        canvas.frame = CGRect(x: 0, y: 0, width: total, height: y)
         contentSize = canvas.bounds.size
         return y
     }
@@ -1103,7 +1140,8 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if large, !rebuilding, drag.column == nil, let grid, let rendered, widths.count == grid.separators.count,
+        if large, !rebuilding, preview == nil, drag.column == nil, let grid, let rendered,
+            widths.count == grid.separators.count,
             order.count == grid.rows.count
         {
             let (rows, columns) = visibleCells(contentOffset, width: bounds.width, rows: grid.rows.count)
@@ -1119,7 +1157,6 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
                 rebuilding = false
             }
         }
-        layoutActions()
     }
 
     private var current: UITextView? {
@@ -1138,22 +1175,17 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         return gutter - min(gutter, max(0, (width - threshold) * 2 / 3))
     }
 
-    // The grip is a full touch target. A narrow strip along the same
-    // border also works between body cells, leaving their centers editable.
+    // Header taps sort and horizontal drags resize. Every body swipe,
+    // including one directly on a divider, belongs to the scroll view.
     func divider(at point: CGPoint) -> Int? {
-        guard current != nil, let grid, point.y >= 0,
-            point.y < contentSize.height - (actions.isEmpty ? 0 : 44)
+        guard current != nil, rowWindow.contains(0), let header = cells.first,
+            let first = header.first, point.y >= first.0.frame.minY, point.y < first.0.frame.maxY
         else { return nil }
         if let index = sortButtons.firstIndex(where: { $0.point(inside: $0.convert(point, from: canvas), with: nil) }) {
             return columnWindow.lowerBound + index
         }
-        guard widths.count == grid.separators.count else { return nil }
-        var x: CGFloat = 0
-        for i in widths.indices {
-            x += widths[i]
-            if abs(point.x - x) <= (i == widths.count - 1 ? 17 : 12) { return i }
-        }
-        return nil
+        guard let index = header.firstIndex(where: { abs(point.x - $0.0.frame.maxX) <= 12 }) else { return nil }
+        return columnWindow.lowerBound + index
     }
 
     fileprivate func beginResize() {
@@ -1162,19 +1194,31 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     }
 
     override func willMove(toSuperview newSuperview: UIView?) {
-        if newSuperview == nil { drag.cancel() }
+        if newSuperview == nil {
+            drag.cancel()
+            clearSelection()
+        }
         super.willMove(toSuperview: newSuperview)
     }
 
-    private func previewWidths(_ sizes: [CGFloat], in editor: UITextView) {
-        arrange(sizes)
+    private func previewWidths(_ sizes: [CGFloat]?, in editor: UITextView) {
+        guard preview != sizes else { return }
+        preview = sizes
+        let oldHeight = bounds.height
+        let fullHeight = arrange(sizes ?? widths)
+        let height = large ? min(fullHeight, 440) : fullHeight
         let width = min(editor.bounds.width, contentSize.width)
-        frame = CGRect(x: leading(width, in: editor), y: frame.minY, width: width, height: frame.height)
+        frame = CGRect(x: leading(width, in: editor), y: frame.minY, width: width, height: height)
+        if !large && contentOffset.y != 0 { contentOffset.y = 0 }
+        if height != oldHeight {
+            // Reflow the following paragraph along with the wrapping cells.
+            (editor.delegate as? EditorSurface.Coordinator)?.invalidate()
+        }
     }
 
     fileprivate func restoreWidths(offset: CGFloat) {
         guard let editor else { return }
-        previewWidths(widths, in: editor)
+        previewWidths(nil, in: editor)
         contentOffset.x = offset
         if sort.column != nil, let grid, let rendered, grid.rows.count == order.count,
             widths.count == grid.separators.count
@@ -1194,25 +1238,36 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
         let growth = edge + min(gutter, max(0, 2 * (edge - threshold))) - total
         // Returning to the original divider must leave a fluid table fluid.
         if abs(growth) < unit / 2 {
-            if commit { restoreWidths(offset: contentOffset.x) } else { previewWidths(widths, in: editor) }
+            if commit { restoreWidths(offset: contentOffset.x) } else { previewWidths(nil, in: editor) }
             return
         }
         // Snap the preview to the same half-character steps stored in the divider.
         let next = widths.indices.map { index in
-            max(CGFloat(EditorGrid.minimumDashes), ((widths[index] + (index == i ? growth : 0)) / unit).rounded())
+            max(
+                CGFloat(EditorGrid.minimumDashes),
+                ((widths[index] + (index == i ? growth : 0)) / unit).rounded())
                 * unit
         }
         previewWidths(next, in: editor)
         guard commit else { return }
         guard next != widths,
-            let command = grid.resized(next, unit: unit, map: controls.projection, selection: editor.selectedRange)
+            let command = grid.resized(
+                next, unit: unit, map: controls.projection, selection: editor.selectedRange)
         else {
             restoreWidths(offset: contentOffset.x)
             return
         }
-        controls.submitTable(command, at: range.location)
-        // A refused command leaves no repaint to undo the preview.
-        if current != nil { restoreWidths(offset: contentOffset.x) }
+        let edits = command.changes.map {
+            TextEdit(range: controls.projection.visible($0.range), text: $0.text)
+        }
+        if apply(command, edits: edits, in: editor, controls: controls) {
+            // Treat the accepted resize as our own edit. Otherwise the next
+            // paint clears the selection and collapses the toolbar mid-scroll.
+            widths = next
+            preview = nil
+        } else {
+            restoreWidths(offset: contentOffset.x)
+        }
     }
 
     private func button(_ position: (row: Int, column: Int)) -> UIButton? {
@@ -1247,6 +1302,13 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     @objc private func tapped(_ sender: UIButton, event: UIEvent?) {
         open(sender)
         if let field, let touch = event?.allTouches?.first { placeCaret(touch.location(in: field)) }
+    }
+
+    func revealCaret() {
+        guard let editor, let field, field.isFirstResponder, let end = field.selectedTextRange?.end
+        else { return }
+        let caret = field.convert(field.caretRect(for: end), to: editor)
+        editor.scrollRectToVisible(caret.insetBy(dx: 0, dy: -8), animated: false)
     }
 
     private func placeCaret(_ point: CGPoint) {
@@ -1425,7 +1487,8 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             let neighbor = order[visual + 1 < order.count ? visual + 1 : visual - 1]
             pending = (neighbor > selected.row ? neighbor - 1 : neighbor, selected.column)
         }
-        clearSelection()
+        // Keep the toolbar mounted until the next paint opens the neighboring cell.
+        self.selected = pending
     }
 
     private func append(column: Bool) {
@@ -1441,6 +1504,14 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
             let command = grid.command(
                 edits, map: controls.projection, selection: editor.selectedRange, removing: removing)
         else { return false }
+        return apply(command, edits: edits, in: editor, controls: controls)
+    }
+
+    private func apply(
+        _ command: EditorCommand, edits: [TextEdit], in editor: UITextView, controls: EditorControls
+    )
+        -> Bool
+    {
         let expected = NSMutableString(string: original)
         for edit in edits {
             expected.replaceCharacters(
