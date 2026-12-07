@@ -1043,3 +1043,122 @@ test("a centered divider follows the pointer through the transition to sideways 
     [158, 55],
   );
 });
+
+function clickBelow(view: EditorView, target: HTMLElement = view.contentDOM) {
+  for (const type of ["mousedown", "click"]) {
+    target.dispatchEvent(
+      new dom.window.MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientY: 300,
+      }),
+    );
+  }
+}
+
+test("clicking below a final table adds only missing breaks and typing stays ordinary prose", () => {
+  for (const suffix of ["", "\n", "\n\n", "\n\n\n"]) {
+    const { view } = editor(table + suffix);
+    assert.equal(view.state.doc.toString(), table + suffix);
+    clickBelow(view);
+    const expected = table + (suffix.length >= 2 ? suffix : "\n\n");
+    assert.equal(view.state.doc.toString(), expected);
+    assert.equal(view.state.selection.main.head, expected.length);
+    assert.ok(view.hasFocus, "the document owns the caret");
+    clickBelow(view);
+    assert.equal(view.state.doc.toString(), expected);
+    view.dispatch(view.state.replaceSelection("Hello | there"), {
+      userEvent: "input.type",
+    });
+    assert.equal(view.state.doc.toString(), expected + "Hello | there");
+    assert.equal(view.dom.querySelectorAll("tbody tr").length, 1);
+    assert.match(
+      view.dom.querySelector(".cm-line:last-child")?.textContent ?? "",
+      /Hello/,
+    );
+  }
+});
+
+test("leaving the last visible sorted cell with Tab or Down is undoable", () => {
+  for (const key of ["Tab", "ArrowDown"]) {
+    const { view } = editor(sortable);
+    sortBy(view, 0);
+    view.dom
+      .querySelector<HTMLElement>("tbody tr:last-child td:last-child")!
+      .click();
+    const field = view.dom.querySelector("textarea")!;
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert.equal(view.state.doc.toString(), sortable + "\n\n");
+    assert.ok(view.hasFocus, "keyboard focus returns to prose");
+    assert.equal(undo(view), true);
+    assert.equal(view.state.doc.toString(), sortable);
+  }
+});
+
+test("a tap below the table preserves trailing hidden conversations", () => {
+  const text = table + "\n\n[[comment(alex): note]]";
+  const { view } = editor(text);
+  clickBelow(view);
+  assert.equal(view.state.doc.toString(), text + "\n\n");
+  assert.equal(view.state.selection.main.head, text.length + 2);
+});
+
+test("leaving a table never edits a read-only document or appends after following prose", () => {
+  for (const [text, editable] of [
+    [table, false],
+    [source, true],
+  ] as const) {
+    const { view } = editor(text, editable);
+    clickBelow(view);
+    assert.equal(view.state.doc.toString(), text);
+  }
+});
+
+test("the blank separator under a table is never used as a writing line", () => {
+  for (const suffix of ["\n", "\n\n", "\n\nAfter"]) {
+    const { view } = editor(table + suffix);
+    const separator = view.dom.querySelector<HTMLElement>(".cm-line")!;
+    clickBelow(view, separator);
+    assert.equal(view.state.selection.main.head, table.length + 2);
+    assert.equal(
+      view.state.doc.toString(),
+      table + (suffix.endsWith("After") ? "\n\n\n\nAfter" : "\n\n"),
+    );
+    assert.ok(view.hasFocus, "the next line takes focus");
+  }
+});
+
+test("the space below a final CSV preview leads to prose without revealing the link", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response("Name\nAda", {
+        headers: { "content-type": "text/csv" },
+      }),
+  );
+  const link = "[Data](data.csv)";
+  const { view } = editor(link);
+  const wrap = view.dom.querySelector<HTMLElement>(".md-csv")!;
+  clickBelow(view, wrap);
+  assert.equal(view.state.doc.toString(), link + "\n\n");
+  assert.ok(view.dom.querySelector(".md-csv"), "the CSV preview stays mounted");
+  assert.equal(view.state.selection.main.head, link.length + 2);
+});
+
+test("typing between consecutive tables leaves both tables intact", () => {
+  const { view } = editor(table + "\n\n" + table);
+  clickBelow(view, view.dom.querySelector<HTMLElement>(".cm-line")!);
+  view.dispatch(view.state.replaceSelection("Hello"), {
+    userEvent: "input.type",
+  });
+  assert.equal(view.state.doc.toString(), table + "\n\nHello\n\n" + table);
+  assert.equal(view.dom.querySelectorAll(".md-table-preview").length, 2);
+});

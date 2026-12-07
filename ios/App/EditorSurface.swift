@@ -451,14 +451,14 @@ struct EditorSurface: UIViewRepresentable {
             return store.mutableString.substring(with: NSRange(location: start, length: end - start))
         }
 
-        private var acceptsHistory: Bool {
+        private var acceptsDirectEdit: Bool {
             guard let view else { return false }
             return view.isEditable && session.editable && !blocked && revision == session.revision
                 && view.markedTextRange == nil
         }
 
-        var canUndo: Bool { acceptsHistory && session.canUndo }
-        var canRedo: Bool { acceptsHistory && session.canRedo }
+        var canUndo: Bool { acceptsDirectEdit && session.canUndo }
+        var canRedo: Bool { acceptsDirectEdit && session.canRedo }
 
         func history(redo: Bool) {
             guard redo ? canRedo : canUndo else { return }
@@ -558,6 +558,7 @@ struct EditorSurface: UIViewRepresentable {
             if note != nil { controls.dismissNote += 1 }
             guard let view, !blocked, view.markedTextRange == nil, style.format == "md" else { return }
             let point = gesture.location(in: view)
+            if placeCaretBelowTable(at: point) { return }
             let local = CGPoint(x: point.x - view.textContainerInset.left, y: point.y - view.textContainerInset.top)
             let manager = view.layoutManager
             let glyph = manager.glyphIndex(for: local, in: view.textContainer)
@@ -583,6 +584,39 @@ struct EditorSurface: UIViewRepresentable {
                     raw: mark.value, label: label,
                     point: CGPoint(x: point.x - view.bounds.minX, y: point.y - view.bounds.minY))
             }
+        }
+
+        // Without a blank line Markdown treats the next sentence as another
+        // table row. Only an explicit tap can create that separation.
+        @discardableResult
+        func placeCaretBelowTable(at point: CGPoint) -> Bool {
+            guard let view, style.format == "md", let paragraph = media.paragraphBelowTable(at: point, in: view)
+            else { return false }
+            guard acceptsDirectEdit else { return true }
+            let end = view.textStorage.length
+            if paragraph.missing > 0 {
+                let source = controls.projection.source(NSRange(location: end, length: 0))
+                let edit = TextEdit(range: source, text: String(repeating: "\n", count: paragraph.missing))
+                submit(EditorCommand(changes: [edit], selection: NSRange(location: paragraph.first, length: 0)))
+                guard view.textStorage.length == paragraph.first else { return true }
+            }
+            let nearest = view.closestPosition(to: point).map { view.offset(from: view.beginningOfDocument, to: $0) }
+            let target = NSRange(location: max(paragraph.first, nearest ?? paragraph.first), length: 0)
+            view.becomeFirstResponder()
+            view.selectedRange = target
+            view.typingAttributes = style.base
+            // UIKit's simultaneous tap recognizer can finish by selecting
+            // the last hidden glyph. Restore only this unchanged interaction.
+            let version = revision
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, self.view === view, view.isFirstResponder, acceptsDirectEdit,
+                    revision == version, view.selectedRange.location < paragraph.first
+                else { return }
+                view.selectedRange = target
+                view.typingAttributes = style.base
+            }
+            view.scrollRangeToVisible(target)
+            return true
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

@@ -39,6 +39,7 @@ import { previewRanges, type PreviewRange } from "./preview-ranges";
 import { fountainPreview } from "./fountain-preview";
 import { fountainSpeakerCompletion } from "./fountain-completion";
 import { emphasisContentRange } from "./emphasis-range";
+import { tableExit } from "./table-exit";
 import { sortTable, tableOrders } from "./markdown-table-widget";
 import { parseMarkdownTable } from "./markdown-table";
 import {
@@ -574,6 +575,7 @@ export function livePreview(
     },
     provide: (f) => [
       EditorView.decorations.from(f, (value) => value.decorations),
+      tableExit((view) => view.state.field(f).decorations),
       EditorView.atomicRanges.of((view) => view.state.field(f).tables),
       // Arrow keys skip the grid. A single Backspace/Delete beside it must
       // never remove the entire atomic block or one of its hidden delimiters.

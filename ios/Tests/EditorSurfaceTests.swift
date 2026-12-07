@@ -558,6 +558,86 @@
         }
 
         @MainActor
+        func testTapBelowFinalTableCreatesOnlyMissingBreaksAndAcceptsProse() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Table.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let controls = EditorControls()
+            let surface = EditorSurface(
+                session: session, controls: controls, api: api, directory: directory,
+                style: EditorStyle(format: "md", size: 16, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let previous = scene.keyWindow
+            let window = UIWindow(windowScene: scene)
+            let controller = UIViewController()
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                previous?.makeKey()
+            }
+            view.frame = CGRect(x: 0, y: 70, width: 390, height: 490)
+            controller.view.addSubview(view)
+            view.layoutIfNeeded()
+            let tableText = "| Name | Notes |\n| --- | --- |\n| Pear | Fresh |"
+            let record = "[[comment(A): Keep this]]"
+            for suffix in ["", "\n", "\n\n"] {
+                let original = tableText + record + suffix
+                XCTAssertTrue(
+                    session.edit(
+                        TextEdit(range: NSRange(location: 0, length: session.text.utf16.count), text: original)))
+                coordinator.reload()
+                try await Task.sleep(for: .milliseconds(100))
+                XCTAssertEqual(session.text, original)
+                let table = try XCTUnwrap(view.subviews.compactMap { $0 as? EditorTablePreview }.first)
+                let tap = CGPoint(x: 50, y: table.frame.maxY + 36)
+                XCTAssertFalse(coordinator.placeCaretBelowTable(at: CGPoint(x: 50, y: table.frame.midY)))
+                view.isEditable = false
+                coordinator.placeCaretBelowTable(at: tap)
+                XCTAssertEqual(session.text, original)
+                view.isEditable = true
+                XCTAssertTrue(coordinator.placeCaretBelowTable(at: tap))
+                try await Task.sleep(for: .milliseconds(180))
+                XCTAssertEqual(session.text, tableText + record + "\n\n")
+                XCTAssertTrue(view.isFirstResponder)
+                XCTAssertEqual(view.selectedRange.location, view.textStorage.length)
+                let caret = view.caretRect(for: view.endOfDocument)
+                XCTAssertGreaterThanOrEqual(caret.minY, table.frame.maxY)
+                XCTAssertGreaterThan(caret.height, 8)
+                XCTAssertTrue(coordinator.placeCaretBelowTable(at: tap))
+                XCTAssertEqual(session.text, tableText + record + "\n\n")
+                if suffix.isEmpty {
+                    coordinator.history(redo: false)
+                    XCTAssertEqual(session.text, original)
+                    XCTAssertTrue(table.superview === view)
+                    coordinator.history(redo: true)
+                    XCTAssertEqual(session.text, tableText + record + "\n\n")
+                    XCTAssertTrue(coordinator.placeCaretBelowTable(at: tap))
+                }
+                view.insertText("After the table")
+                try await Task.sleep(for: .milliseconds(180))
+                XCTAssertEqual(session.text, tableText + record + "\n\nAfter the table")
+                XCTAssertEqual(view.text, tableText + "\n\nAfter the table")
+                XCTAssertEqual(
+                    view.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, .clear)
+                XCTAssertNotEqual(
+                    view.textStorage.attribute(.foregroundColor, at: view.textStorage.length - 1, effectiveRange: nil)
+                        as? UIColor, .clear)
+                XCTAssertTrue(table.superview === view)
+                XCTAssertFalse(coordinator.placeCaretBelowTable(at: tap))
+                view.resignFirstResponder()
+            }
+        }
+
+        @MainActor
         func testWideningFirstColumnPushesEveryFollowingColumn() throws {
             let view = UITextView(usingTextLayoutManager: false)
             view.frame = CGRect(x: 0, y: 0, width: 360, height: 420)

@@ -103,6 +103,24 @@ final class EditorMedia {
         csv.removeAll()
     }
 
+    func paragraphBelowTable(at point: CGPoint, in view: UITextView) -> (first: Int, missing: Int)? {
+        let text = view.textStorage.mutableString
+        if let (mark, table) = tables.max(by: { $0.key.range.location < $1.key.range.location }),
+            point.y >= table.frame.maxY, let paragraph = mark.paragraphAfterTable(in: text)
+        {
+            return paragraph
+        }
+        // A linked CSV keeps its tappable label below the grid. Start a
+        // paragraph only below the last line of that label.
+        guard let mark = csv.keys.max(by: { $0.range.location < $1.range.location }),
+            let paragraph = mark.paragraphAfterTable(in: text), mark.range.length > 0
+        else { return nil }
+        let layout = view.layoutManager
+        let glyph = layout.glyphIndexForCharacter(at: NSMaxRange(mark.range) - 1)
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return point.y >= line.maxY + view.textContainerInset.top ? paragraph : nil
+    }
+
     // TextKit can ignore spacing before the first paragraph. Reserve a
     // leading CSV explicitly in the text inset, even in a one-line document.
     func leadingSpace(_ storage: NSTextStorage) -> CGFloat {

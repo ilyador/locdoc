@@ -244,7 +244,18 @@ struct EditorMark: Decodable, Hashable, Sendable {
     static func parse(_ source: String) throws -> [EditorMark] {
         var text = source
         let bytes = try text.withUTF8 { try Replica.data(ld_preview($0.baseAddress, $0.count)) }
-        return try JSONDecoder().decode([EditorMark].self, from: bytes)
+        var marks = try JSONDecoder().decode([EditorMark].self, from: bytes)
+        // The parser may include the line ending after the last row. Keep it
+        // outside the widget so adding or undoing a following paragraph never
+        // invalidates the mounted table or reveals its source between scans.
+        guard marks.contains(where: { $0.kind == .table }) else { return marks }
+        let raw = source as NSString
+        for i in marks.indices where marks[i].kind == .table {
+            while marks[i].range.length > 0, [10, 13].contains(raw.character(at: NSMaxRange(marks[i].range) - 1)) {
+                marks[i].range.length -= 1
+            }
+        }
+        return marks
     }
 }
 
@@ -515,6 +526,28 @@ struct EditorMarkIndex: Sendable {
 }
 
 extension EditorMark {
+    // Leave any following prose to native hit testing. If several blank
+    // lines already follow the table, the second break starts the first
+    // paragraph where typing cannot extend the last row.
+    func paragraphAfterTable(in text: NSString) -> (first: Int, missing: Int)? {
+        let end = NSMaxRange(range)
+        guard end <= text.length else { return nil }
+        var missing = 2
+        var first = text.length
+        for index in end..<text.length {
+            switch text.character(at: index) {
+            case 10:
+                if missing > 0 {
+                    missing -= 1
+                    first = index + 1
+                }
+            case 13, 32, 9: continue
+            default: return nil
+            }
+        }
+        return (missing == 0 ? first : text.length + missing, missing)
+    }
+
     func moving(by edit: TextEdit, editingTableAt: Int? = nil) -> EditorMark? {
         // The asynchronous syntax pass will check the new grammar. Keep the
         // table mounted in the meantime. An insertion at the boundary is

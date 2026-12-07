@@ -5,6 +5,21 @@ import XCTest
 final class EditorProjectionTests: XCTestCase {
     private let record = "[[comment(Sam): Hello]]"
 
+    func testParagraphAfterTableOrCSVPreservesExistingBreaks() throws {
+        for block in ["| Name |\n| --- |\n| 🥭 |", "[Budget](budget.csv)", "![Budget](budget.csv)"] {
+            let end = block.utf16.count
+            for (suffix, missing) in [("", 2), ("\n", 1), ("\n\n", 0), ("\n\n\n", 0)] {
+                let text = block + suffix
+                let mark = try XCTUnwrap(EditorMark.parse(text).first { $0.kind == .table || $0.kind == .csv })
+                let paragraph = try XCTUnwrap(mark.paragraphAfterTable(in: text as NSString))
+                XCTAssertEqual(paragraph.first, end + 2)
+                XCTAssertEqual(paragraph.missing, missing)
+                XCTAssertNil(mark.paragraphAfterTable(in: (text + "More") as NSString))
+                XCTAssertEqual(mark.moving(by: TextEdit(range: NSRange(location: end, length: suffix.utf16.count), text: "")), mark)
+            }
+        }
+    }
+
     func testMarkdownChaptersKeepVisibleLabelsAndSourceOffsets() async throws {
         let source = [
             "😀 Notes", "======", "", "   # **First** [*draft*](doc.md) &amp; `a*b` ###",
