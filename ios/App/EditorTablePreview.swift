@@ -693,6 +693,7 @@ final class EditorTablePreview: UIScrollView, UITextViewDelegate {
     private var sortButtons = [TableSortButton]()
     var sort = TableSort()
     var onSort: ((TableSort) -> Void)?
+    var ownsTableBar: Bool { selected != nil && controls?.tableBar === bar }
     var sortedSeparator: Int? {
         guard let grid, let column = sort.column, grid.separators.indices.contains(column) else { return nil }
         return grid.separators[column].offset

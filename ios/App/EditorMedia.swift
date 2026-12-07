@@ -25,6 +25,7 @@ final class EditorMedia {
     private let parser = Parser()
     var showingTables: Bool { !tables.isEmpty }
     private var tables: [EditorMark: EditorTablePreview] = [:]
+    private weak var offscreenSelection: EditorTablePreview?
     private var csv = [EditorMark: CSVPreview]()
     private var sorts = [EditorMark: TableSort]()
     private var restoredSorts: [Int: TableSort]?
@@ -156,14 +157,24 @@ final class EditorMedia {
     func reserve(_ view: UITextView, _ range: NSRange, style: EditorStyle) {
         let storage = view.textStorage
         var mounted = Dictionary(uniqueKeysWithValues: tables.map { ($0.key.range.location, $0.value) })
-        tables.removeAll()
-        let marks = self.marks.intersecting(range)
-        for mark in marks
-        where mark.kind == .table && NSIntersectionRange(mark.range, range).length > 0
-            && NSMaxRange(mark.range) <= storage.length
+        var marks = range.length == 0 ? [] : self.marks.intersecting(range)
+        // Scrolling past a cell must not remove its first responder and
+        // collapse the toolbar. Only retain the selected table, and only
+        // while the latest syntax index still recognizes it.
+        offscreenSelection = nil
+        if view.isEditable, let (mark, table) = tables.first(where: { $0.value.ownsTableBar }),
+            NSIntersectionRange(mark.range, range).length == 0,
+            self.marks.intersecting(NSRange(location: mark.range.location, length: 1)).contains(mark)
         {
-            storage.setAttributes(style.base, range: mark.range)
+            marks.append(mark)
+            offscreenSelection = table
+        }
+        tables.removeAll()
+        for mark in marks
+        where mark.kind == .table && NSMaxRange(mark.range) <= storage.length
+        {
             let table = mounted.removeValue(forKey: mark.range.location) ?? EditorTablePreview()
+            let previousHeight = table.bounds.height
             if table.superview == nil {
                 table.sort = sorts[mark] ?? TableSort()
                 view.addSubview(table)
@@ -181,6 +192,15 @@ final class EditorMedia {
                 table.removeFromSuperview()
                 continue
             }
+            if table === offscreenSelection && !table.ownsTableBar {
+                table.removeFromSuperview()
+                continue
+            }
+            tables[mark] = table
+            if table.sort.column != nil { sorts[mark] = table.sort }
+            // The offscreen paragraph was not repainted. Leave TextKit's
+            // existing reservation intact unless the table actually reflowed.
+            if table === offscreenSelection && previousHeight == table.bounds.height { continue }
             let paragraph = NSMutableParagraphStyle()
             paragraph.minimumLineHeight = 1
             paragraph.maximumLineHeight = 1
@@ -194,8 +214,6 @@ final class EditorMedia {
             leading.minimumLineHeight = table.bounds.height + 30
             leading.maximumLineHeight = leading.minimumLineHeight
             storage.addAttribute(.paragraphStyle, value: leading, range: first)
-            tables[mark] = table
-            if table.sort.column != nil { sorts[mark] = table.sort }
         }
         restoredSorts = nil
         for table in mounted.values { table.removeFromSuperview() }
@@ -216,17 +234,32 @@ final class EditorMedia {
 
     func openCSV(_ mark: EditorMark) { csv[mark]?.open() }
 
+    // TextKit can revise estimated line positions and compensate the scroll
+    // offset in the same layout pass. Move overlays before that frame displays,
+    // without waiting for the asynchronously scheduled syntax paint.
+    func positionTables(in view: UITextView) {
+        guard !tables.isEmpty else { return }
+        let layout = view.layoutManager
+        for (mark, table) in tables where table !== offscreenSelection && mark.range.location < view.textStorage.length {
+            let glyph = layout.glyphIndexForCharacter(at: mark.range.location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let y = line.minY + view.textContainerInset.top + 14
+            if table.frame.minY != y { table.frame.origin.y = y }
+        }
+    }
+
     func show(in view: UITextView, visible: NSRange) {
         if version != session.mediaDisplayRevision || token != session.document?.mediaToken {
             version = session.mediaDisplayRevision
             token = session.document?.mediaToken
             clear()
         }
-        for (mark, table) in tables where mark.range.location < view.textStorage.length {
-            let glyph = view.layoutManager.glyphIndexForCharacter(at: mark.range.location)
-            let line = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            table.frame.origin.y = line.minY + view.textContainerInset.top + 14
+        if let table = offscreenSelection, !table.ownsTableBar || !view.isEditable {
+            tables = tables.filter { $0.value !== table }
+            table.removeFromSuperview()
+            offscreenSelection = nil
         }
+        positionTables(in: view)
         let marks = self.marks.intersecting(visible)
         var count = 0
         for task in marks

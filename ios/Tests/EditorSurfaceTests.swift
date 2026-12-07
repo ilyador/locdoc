@@ -558,6 +558,89 @@
         }
 
         @MainActor
+        func testScrollingKeepsOnlyTheSelectedOffscreenTable() throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: "scroll", api: api, directory: directory)
+            let controls = EditorControls()
+            let media = EditorMedia(api: api, directory: directory, session: session, controls: controls)
+            let style = EditorStyle(format: "md", size: 16, face: "JetBrains Mono")
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let previous = scene.keyWindow
+            let window = UIWindow(windowScene: scene)
+            let controller = UIViewController()
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                previous?.makeKey()
+            }
+            let view = UITextView(usingTextLayoutManager: false)
+            view.frame = CGRect(x: 0, y: 70, width: 390, height: 490)
+            controller.view.addSubview(view)
+            controls.view = view
+            let start = "Top\n\n| A |\n| --- |\n| First |\n\n| B |\n| --- |\n| Second |\n\n"
+            view.text = start + String(repeating: "A distant paragraph.\n", count: 150)
+            view.layoutIfNeeded()
+            let near = NSRange(location: 0, length: start.utf16.count)
+            let far = NSRange(location: view.textStorage.length - 10, length: 10)
+            func refresh() {
+                media.refresh(view.textStorage, markdown: true, opening: true) {}
+            }
+            func tables() -> [EditorTablePreview] { view.subviews.compactMap { $0 as? EditorTablePreview } }
+            func select() throws -> EditorTablePreview {
+                media.reserve(view, near, style: style)
+                media.show(in: view, visible: near)
+                XCTAssertEqual(tables().count, 2)
+                let buttons = tables().flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? UIButton }
+                let cell = try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Row 2, column 1, First" })
+                cell.sendActions(for: .touchUpInside)
+                return try XCTUnwrap(cell.superview?.superview as? EditorTablePreview)
+            }
+            // Drive the same disjoint paint windows as a fling without
+            // depending on simulator momentum or display refresh timing.
+            refresh()
+            let table = try select()
+            let field = try XCTUnwrap(table.subviews.compactMap { $0 as? UITextView }.first)
+            let bar = try XCTUnwrap(controls.tableBar)
+            media.reserve(view, far, style: style)
+            media.show(in: view, visible: far)
+            XCTAssertEqual(tables().count, 1)
+            XCTAssertTrue(tables().first === table)
+            XCTAssertTrue(field.isFirstResponder)
+            XCTAssertTrue(controls.tableBar === bar)
+            table.clearSelection()
+            media.show(in: view, visible: far)
+            XCTAssertTrue(tables().isEmpty)
+            XCTAssertNil(controls.tableBar)
+
+            _ = try select()
+            view.isEditable = false
+            media.reserve(view, far, style: style)
+            XCTAssertTrue(tables().isEmpty)
+            XCTAssertNil(controls.tableBar)
+
+            view.isEditable = true
+            _ = try select()
+            view.textStorage.replaceCharacters(in: (view.text as NSString).range(of: "First"), with: "Other")
+            refresh()
+            media.reserve(view, far, style: style)
+            XCTAssertTrue(tables().isEmpty)
+            XCTAssertNil(controls.tableBar)
+
+            // A new fence can invalidate the table without touching its bytes.
+            view.textStorage.replaceCharacters(in: (view.text as NSString).range(of: "Other"), with: "First")
+            refresh()
+            _ = try select()
+            view.textStorage.replaceCharacters(in: NSRange(location: 0, length: 3), with: "```")
+            refresh()
+            media.reserve(view, far, style: style)
+            XCTAssertTrue(tables().isEmpty)
+            XCTAssertNil(controls.tableBar)
+        }
+
+        @MainActor
         func testTapBelowFinalTableCreatesOnlyMissingBreaksAndAcceptsProse() async throws {
             let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -1197,6 +1280,47 @@
             XCTAssertEqual(grid.rows.map { $0.map(\.text) }, [["🥭", "A|B"], ["", "fruit"]])
             XCTAssertEqual(grid.rows[0][1].offset, text.range(of: "A").location)
             XCTAssertEqual(grid.rows[1][1].offset, text.range(of: "fruit").location)
+        }
+
+        @MainActor
+        func testTableTracksTextLayoutBeforeNextScheduledPaint() async throws {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let document = try await SyncSession.create(path: "Table.md", directory: directory)
+            let api = API(origin: directory, token: nil)
+            let session = SyncSession(id: document.id, api: api, directory: directory)
+            let run = Task { await session.run() }
+            defer { run.cancel() }
+            for _ in 0..<100 where !session.editable { try await Task.sleep(for: .milliseconds(20)) }
+            let prefix = "Orchard\n\n"
+            let source = prefix + "| Fruit |\n| --- |\n| Pear |\n"
+            XCTAssertTrue(session.edit(TextEdit(range: NSRange(), text: source)))
+            let surface = EditorSurface(
+                session: session, controls: EditorControls(), api: api, directory: directory,
+                style: EditorStyle(format: "md", size: 15, face: "JetBrains Mono"))
+            let coordinator = surface.makeCoordinator()
+            let view = surface.makeView(coordinator)
+            defer { EditorSurface.dismantleUIView(view, coordinator: coordinator) }
+            view.frame = CGRect(x: 0, y: 0, width: 350, height: 420)
+            view.layoutIfNeeded()
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            let table = try XCTUnwrap(view.subviews.compactMap { $0 as? EditorTablePreview }.first)
+            let layout = view.layoutManager
+            func lineY() -> CGFloat {
+                let glyph = layout.glyphIndexForCharacter(at: prefix.utf16.count)
+                return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+            }
+            let before = lineY()
+            let gap = table.frame.minY - before
+            // Reproduce TextKit revising the height above the visible table
+            // during deceleration. Observe the frame before another run-loop turn.
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.paragraphSpacing = 145
+            view.textStorage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: 8))
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            XCTAssertGreaterThan(lineY() - before, 100)
+            XCTAssertEqual(table.frame.minY - lineY(), gap, accuracy: 1)
         }
 
         @MainActor

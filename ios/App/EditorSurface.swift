@@ -56,6 +56,7 @@ private final class WritingView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        (delegate as? EditorSurface.Coordinator)?.positionTables(in: self)
         // SwiftUI may create and populate a zero-sized editor before the
         // first layout. Don't depend on scrolling or a syntax change to
         // paint the initial page. Rotation also changes wrapping and margins.
@@ -651,6 +652,10 @@ struct EditorSurface: UIViewRepresentable {
             reading.interacted()
             schedule()
         }
+        func positionTables(in view: UITextView) {
+            media.positionTables(in: view)
+        }
+
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             controls.link = nil
             reading.interacted()
