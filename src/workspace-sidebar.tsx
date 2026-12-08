@@ -9,6 +9,7 @@ import {
   SidebarSimple,
 } from "@phosphor-icons/react";
 import { DocumentSidebar } from "./document-sidebar";
+import { useDesktopTabs } from "./desktop-tabs";
 import { OfflineNotice } from "./offline-notice";
 import { SidebarResize } from "./sidebar-resize";
 import { SearchField } from "./search-field";
@@ -87,6 +88,7 @@ export function WorkspaceSidebar({
     setSidebarView,
     sidebarScroll,
   } = workspace;
+  const desktopTabs = useDesktopTabs();
   const toggleFolder = (path: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -155,6 +157,7 @@ export function WorkspaceSidebar({
             expanded={expanded}
             toggleFolder={toggleFolder}
             choose={choose}
+            tabActions={desktopTabs ? workspace : undefined}
             prepare={prepare}
             // Only the owner's tree offers file actions, but every tree
             // keeps its focused row through them as documents open.

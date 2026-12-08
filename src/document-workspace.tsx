@@ -7,9 +7,10 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { WarningCircle, X } from "@phosphor-icons/react";
 import { api, send } from "./api";
+import { editorInputBelongsTo } from "./editor-input";
 import { MarkdownEditor } from "./editor";
 import { readHeadings } from "./read-headings";
 import { resolveChapter, type ChapterTarget } from "./use-chapters";
@@ -24,6 +25,7 @@ import { DraftRecoveryNotice } from "./draft-recovery";
 import { useDocument } from "./use-document";
 import {
   AppearancePanel,
+  usePaneAppearance,
   documentFontFamily,
   useFontCategory,
 } from "./appearance";
@@ -65,14 +67,22 @@ import type { Workspace } from "./workspace";
 export function DocumentWorkspace({
   workspace,
   frame,
+  id,
+  column,
 }: {
+  id: string | null;
+  column: number;
   workspace: Workspace;
   frame: Frame;
 }) {
+  const active = workspace.id === id;
+  const multiple = workspace.tabs?.length > 1;
+  const activate = () => {
+    if (!active && id) workspace.activateTab(id);
+  };
   const {
     config,
     entries,
-    id,
     navigate,
     name,
     saveName,
@@ -99,7 +109,7 @@ export function DocumentWorkspace({
   } = useDocument(
     id,
     !!config && (config.owner || !!sharedToken),
-    workspace.initialDocument,
+    workspace.initialDocument?.id === id ? workspace.initialDocument : null,
   );
   // The tree follows renames made here, in other tabs and on the desktop, so
   // the open document takes its current path from there.
@@ -118,8 +128,8 @@ export function DocumentWorkspace({
     : null;
   const path = listed ?? doc?.path ?? trashed?.path ?? null;
   useEffect(() => {
-    if (path) document.title = `${documentName(path)} · locdoc`;
-  }, [path]);
+    if (active && path) document.title = `${documentName(path)} · locdoc`;
+  }, [active, path]);
   const reopenedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!doc?.owner || !entry || entry.path === doc.path) return;
@@ -158,7 +168,7 @@ export function DocumentWorkspace({
     if (doc && within(doc.path, trashEvent.item.path)) checkTrashed();
   }, [trashEvent?.seq]);
   const format = documentFormat(doc?.path);
-  const appearance = workspace.appearance.forFormat(format);
+  const appearance = usePaneAppearance(workspace.appearance).forFormat(format);
   const {
     font,
     fontSize,
@@ -179,6 +189,7 @@ export function DocumentWorkspace({
   const editor = useRef<EditorHandle>(null);
   const { setChapterSource } = frame;
   useLayoutEffect(() => {
+    if (!active) return;
     if (session)
       setChapterSource({
         id: session.id,
@@ -187,8 +198,8 @@ export function DocumentWorkspace({
     else if (id && documentError) setChapterSource({ id, text: null });
     else return;
     return () => setChapterSource(null);
-  }, [session, id, !!documentError, setChapterSource]);
-  const requested = workspace.chapter;
+  }, [active, session, id, !!documentError, setChapterSource]);
+  const requested = active ? workspace.chapter : null;
   const shownChapter = useRef<typeof requested>(null);
   useLayoutEffect(() => {
     if (
@@ -201,7 +212,13 @@ export function DocumentWorkspace({
     const text = session.ydoc.getText("content");
     const request = new window.AbortController();
     const { signal } = request;
-    const cancel = () => {
+    const cancel = (event?: Event) => {
+      if (
+        event &&
+        surface.current &&
+        !editorInputBelongsTo(surface.current, event)
+      )
+        return;
       shownChapter.current = requested;
       request.abort();
     };
@@ -266,6 +283,7 @@ export function DocumentWorkspace({
   const closeHistory = () => {
     setPanel(null);
     requestAnimationFrame(() => {
+      if (surface.current?.dataset.active !== "true") return;
       editor.current?.measure();
       surface.current
         ?.querySelector<HTMLButtonElement>('[aria-label="Document options"]')
@@ -280,6 +298,7 @@ export function DocumentWorkspace({
     [id, accessQuery],
   );
   const thread = useConversation({
+    surface,
     editor,
     endpoint,
     ready: !!doc,
@@ -293,6 +312,7 @@ export function DocumentWorkspace({
     if (session) publishPresence(session.provider.awareness, name);
   }, [name, session]);
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
@@ -306,24 +326,19 @@ export function DocumentWorkspace({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tell]);
+  }, [active, tell]);
   // Hook order: this runs after useConversation's reveal effect. Closing a
   // modal dialog refocuses what had focus when it opened, so an update that
   // closed a dialog and opened a conversation would take focus from the
   // composer. No dialog control opens a conversation.
   useEffect(() => {
-    if (panel && panel !== "appearance" && panel !== "history")
+    if (active && panel && panel !== "appearance" && panel !== "history")
       dialog.current?.showModal();
     else dialog.current?.close();
-  }, [panel]);
+  }, [panel, active]);
   const openDocument = async (next: string | null, target?: ChapterTarget) => {
     try {
-      const moved = await navigate(
-        id,
-        next,
-        () => session?.drafts.flush() || Promise.resolve(),
-        target,
-      );
+      const moved = await navigate(id, next, prepareNavigation, target);
       if (moved && window.innerWidth <= 760) setSidebar(false);
       return moved;
     } catch {
@@ -348,14 +363,29 @@ export function DocumentWorkspace({
       }),
     );
   const openCreate = (kind: "file" | "folder") => files.startCreate(kind);
-  const prepareNavigation = () => session?.drafts.flush() || Promise.resolve();
+  const prepareNavigation = async () => {
+    if (!session) return;
+    // A keystroke during an IndexedDB write starts another draft revision.
+    const { drafts } = session;
+    do {
+      await drafts.flush();
+    } while (drafts.pending && !drafts.stored);
+  };
   // A document created from the sidebar opens ready for writing.
   useEffect(() => {
-    if (!session || !doc || !files.takeEditorFocus(doc.id)) return;
+    if (
+      workspace.id !== id ||
+      !session ||
+      !doc ||
+      !files.takeEditorFocus(doc.id)
+    )
+      return;
     const active = document.activeElement;
     if (active && active !== document.body && !active.closest(".sidebar"))
       return;
-    requestAnimationFrame(() => editor.current?.focus());
+    requestAnimationFrame(() => {
+      if (surface.current?.dataset.active === "true") editor.current?.focus();
+    });
   }, [session]);
   const shareFolder = (path: string) => {
     setShareFolderPath(path);
@@ -379,14 +409,30 @@ export function DocumentWorkspace({
   const ports = frame.port;
   const own = useRef<DocumentPort | null>(null);
   useLayoutEffect(() => {
-    own.current = ports.current = port;
+    if (active) own.current = ports.current = port;
   });
   useLayoutEffect(
     () => () => {
       if (ports.current === own.current) ports.current = null;
     },
-    [ports],
+    [ports, active],
   );
+  useLayoutEffect(() => {
+    if (!active) {
+      setPanel(null);
+      setLinkTarget(null);
+    }
+  }, [active]);
+  const closeTab = async () => {
+    if (!id) return;
+    try {
+      await workspace.closeTab(id, prepareNavigation);
+    } catch {
+      setError(
+        "Could not store unsaved changes. Keep this document open until connected.",
+      );
+    }
+  };
   const updateShare = async (permission: string, rotate = false) => {
     const result = await api<ShareAccess>(
       endpoint("/share"),
@@ -404,6 +450,26 @@ export function DocumentWorkspace({
   const toggleAppearance = () =>
     setPanel((current) => (current === "appearance" ? null : "appearance"));
   const filename = path ? documentName(path) : "Your workspace";
+  const duplicateName = useMemo(
+    () =>
+      multiple &&
+      entries.some(
+        (item) =>
+          item.kind === "file" &&
+          item.id !== null &&
+          item.id !== id &&
+          workspace.tabs.includes(item.id) &&
+          documentName(item.path) === filename,
+      ),
+    [multiple, entries, id, workspace.tabs, filename],
+  );
+  const tabName = !path
+    ? error
+      ? "Unavailable"
+      : "Opening…"
+    : duplicateName
+      ? (entry?.path ?? path)
+      : filename;
   // Only Markdown can hold links, images and videos.
   const markdown = format === "markdown";
   const formattingTools = (expanded = false) =>
@@ -440,7 +506,8 @@ export function DocumentWorkspace({
 
   return (
     <>
-      {sharedToken &&
+      {active &&
+        sharedToken &&
         doc &&
         !config?.folder &&
         frame.note &&
@@ -452,179 +519,219 @@ export function DocumentWorkspace({
       <main
         ref={surface}
         className="workspace"
-        style={style}
+        style={{ ...style, "--pane-column": column } as CSSProperties}
+        data-active={active}
+        aria-label={multiple ? (path ?? "Opening document") : undefined}
         inert={frame.covered || panel === "history"}
         aria-hidden={panel === "history" || undefined}
       >
-        <DocumentTopbar
-          doc={doc}
-          path={path}
-          filename={filename}
-          modified={entry?.modified}
-          people={people}
-          sidebar={sidebar}
-          openSidebar={() => setSidebar(true)}
-          sidebarTrigger={sidebarTrigger}
-          commentsOpen={thread.commentsOpen}
-          toggleComments={thread.toggle}
-          share={trashed ? undefined : () => setPanel("share")}
-          openWorkspace={
-            sharedToken && config && !config.owner
-              ? () => setPanel("login")
-              : undefined
-          }
-        />
-        {storageWarning && (
-          <div className="storage-notice" role="status">
-            {storageWarning}
+        {active && (
+          <div className="document-controls">
+            <DocumentTopbar
+              doc={doc}
+              path={path}
+              filename={filename}
+              modified={entry?.modified}
+              people={people}
+              sidebar={sidebar}
+              openSidebar={() => setSidebar(true)}
+              sidebarTrigger={sidebarTrigger}
+              commentsOpen={thread.commentsOpen}
+              toggleComments={thread.toggle}
+              share={trashed ? undefined : () => setPanel("share")}
+              openWorkspace={
+                sharedToken && config && !config.owner
+                  ? () => setPanel("login")
+                  : undefined
+              }
+            />
+            {doc && (
+              <DocumentFormatbar
+                editable={doc.edit}
+                format={format}
+                font={font}
+                fontSize={fontSize}
+                setFontSize={setFontSize}
+                appearanceOpen={panel === "appearance"}
+                toggleAppearance={toggleAppearance}
+                appearanceTrigger={appearanceTrigger}
+                optionsOpen={panel === "document"}
+                openOptions={() => setPanel("document")}
+                formatFountain={(kind) => editor.current?.formatFountain(kind)}
+                tools={formattingTools()}
+                playingInk={playingInk}
+                toggleInk={() => setPlayingInk((value) => !value)}
+              />
+            )}
           </div>
         )}
-        {trashed && doc && <TrashedNotice files={files} item={trashed.item} />}
-        <DraftRecoveryNotice
-          records={recovery}
-          dismiss={clearRecovery}
-          onError={setError}
-        />
-        {error && (
-          <div className="error-banner" role="alert">
-            <WarningCircle />
-            <span>{error}</span>
-            <button onClick={() => location.reload()}>Reload</button>
+        {multiple && (
+          <div className="document-tab">
+            <button
+              type="button"
+              className="document-tab-name"
+              title={path ?? undefined}
+              aria-pressed={active}
+              onClick={() => {
+                flushSync(activate);
+                editor.current?.focus();
+              }}
+            >
+              <bdi>{tabName}</bdi>
+            </button>
+            <button
+              type="button"
+              className="document-tab-close"
+              aria-label={`Close tab ${tabName}`}
+              title="Close tab"
+              onClick={() => void closeTab()}
+            >
+              <X size={15} />
+            </button>
           </div>
-        )}
-        {doc && (
-          <DocumentFormatbar
-            editable={doc.edit}
-            format={format}
-            font={font}
-            fontSize={fontSize}
-            setFontSize={setFontSize}
-            appearanceOpen={panel === "appearance"}
-            toggleAppearance={toggleAppearance}
-            appearanceTrigger={appearanceTrigger}
-            optionsOpen={panel === "document"}
-            openOptions={() => setPanel("document")}
-            formatFountain={(kind) => editor.current?.formatFountain(kind)}
-            tools={formattingTools()}
-            playingInk={playingInk}
-            toggleInk={() => setPlayingInk((value) => !value)}
-          />
         )}
         <div
-          className={`document-layout ${panel === "appearance" ? "with-appearance" : ""} ${format === "ink" && playingInk ? "with-ink-player" : ""}`}
+          className="document-body"
+          onPointerDownCapture={activate}
+          onFocusCapture={activate}
+          onClickCapture={activate}
         >
-          {panel === "appearance" && (
-            <AppearancePanel
-              owner={!!config?.owner}
-              value={appearance}
-              onClose={() => {
-                setPanel(null);
-                appearanceTrigger.current?.focus({ preventScroll: true });
-              }}
-            />
-          )}
-          {trashed && !doc ? (
-            <TrashedDocument
-              files={files}
-              item={trashed.item}
-              path={trashed.path}
-            />
-          ) : !config ? (
-            <OpeningDocument />
-          ) : !config.owner && !sharedToken ? (
-            <OwnerWelcome onOpen={() => setPanel("login")} />
-          ) : !doc &&
-            !error &&
-            Boolean((sharedToken && !config.folder) || id) ? (
-            <OpeningDocument />
-          ) : !doc ? (
-            <EmptyWorkspace
-              config={config}
-              error={error}
-              onCreate={() => openCreate("file")}
-            />
-          ) : (
-            <div className="writing-pane">
-              <div
-                className="document-canvas"
-                onClick={(event) => {
-                  // Native editor selections and media controls own their clicks.
-                  if (event.target === event.currentTarget)
-                    editor.current?.focus();
-                }}
-              >
-                {session ? (
-                  <div>
-                    <MarkdownEditor
-                      key={session.ydoc.clientID}
-                      ref={editor}
-                      {...session}
-                      editable={doc.edit}
-                      id={doc.id}
-                      scrollKey={`locdoc.scroll.${config.owner ? "owner" : config.guest}.${doc.id}`}
-                      token={doc.mediaToken || sharedToken}
-                      owner={doc.owner}
-                      mediaRetry={mediaRetry}
-                      path={doc.path}
-                      entries={entries}
-                      onLink={setLinkTarget}
-                      onInsertLink={markdown ? startLink : undefined}
-                      onIntegrityError={setError}
-                      onComment={thread.start}
-                      onUpload={
-                        markdown
-                          ? upload
-                          : () =>
-                              tell(
-                                "Use a Markdown document for images and videos.",
-                              )
-                      }
-                      comments={comments}
-                      activeComment={currentComment?.id}
-                      commentDraft={selection}
-                      onOpenComment={thread.open}
-                      conversation={
-                        conversation && (
-                          <CommentConversation
-                            thread={thread}
-                            busy={busy}
-                            editable={!!doc?.edit}
-                          />
-                        )
-                      }
-                    />
-                  </div>
-                ) : (
-                  <div className="loading-surface">
-                    <div className="loading-line" />
-                    <div className="loading-line" />
-                  </div>
-                )}
-              </div>
+          {storageWarning && (
+            <div className="storage-notice" role="status">
+              {storageWarning}
             </div>
           )}
-          {doc && session && format === "ink" && playingInk && (
-            <InkPlayer
-              key={doc.id}
-              text={session.ydoc.getText("content")}
-              path={entry?.path || doc.path}
-              entries={entries}
-              accessQuery={accessQuery}
-              onClose={() => {
-                setPlayingInk(false);
-                surface.current
-                  ?.querySelector<HTMLButtonElement>(".ink-play-button")
-                  ?.focus();
-              }}
-            />
+          {trashed && doc && (
+            <TrashedNotice files={files} item={trashed.item} />
           )}
+          <DraftRecoveryNotice
+            records={recovery}
+            dismiss={clearRecovery}
+            onError={setError}
+          />
+          {error && (
+            <div className="error-banner" role="alert">
+              <WarningCircle />
+              <span>{error}</span>
+              <button onClick={() => location.reload()}>Reload</button>
+            </div>
+          )}
+          <div
+            className={`document-layout ${panel === "appearance" ? "with-appearance" : ""} ${format === "ink" && playingInk ? "with-ink-player" : ""}`}
+          >
+            {panel === "appearance" && (
+              <AppearancePanel
+                owner={!!config?.owner}
+                value={appearance}
+                onClose={() => {
+                  setPanel(null);
+                  appearanceTrigger.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
+            {trashed && !doc ? (
+              <TrashedDocument
+                files={files}
+                item={trashed.item}
+                path={trashed.path}
+              />
+            ) : !config ? (
+              <OpeningDocument />
+            ) : !config.owner && !sharedToken ? (
+              <OwnerWelcome onOpen={() => setPanel("login")} />
+            ) : !doc &&
+              !error &&
+              Boolean((sharedToken && !config.folder) || id) ? (
+              <OpeningDocument />
+            ) : !doc ? (
+              <EmptyWorkspace
+                config={config}
+                error={error}
+                onCreate={() => openCreate("file")}
+              />
+            ) : (
+              <div className="writing-pane">
+                <div
+                  className="document-canvas"
+                  onClick={(event) => {
+                    // Native editor selections and media controls own their clicks.
+                    if (event.target === event.currentTarget)
+                      editor.current?.focus();
+                  }}
+                >
+                  {session ? (
+                    <div>
+                      <MarkdownEditor
+                        key={session.ydoc.clientID}
+                        ref={editor}
+                        {...session}
+                        editable={doc.edit}
+                        id={doc.id}
+                        scrollKey={`locdoc.scroll.${config.owner ? "owner" : config.guest}.${doc.id}`}
+                        token={doc.mediaToken || sharedToken}
+                        owner={doc.owner}
+                        mediaRetry={mediaRetry}
+                        path={doc.path}
+                        entries={entries}
+                        onLink={setLinkTarget}
+                        onInsertLink={markdown ? startLink : undefined}
+                        onIntegrityError={setError}
+                        onComment={thread.start}
+                        onUpload={
+                          markdown
+                            ? upload
+                            : () =>
+                                tell(
+                                  "Use a Markdown document for images and videos.",
+                                )
+                        }
+                        comments={comments}
+                        activeComment={currentComment?.id}
+                        commentDraft={selection}
+                        onOpenComment={thread.open}
+                        conversation={
+                          conversation && (
+                            <CommentConversation
+                              thread={thread}
+                              busy={busy}
+                              editable={!!doc?.edit}
+                            />
+                          )
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="loading-surface">
+                      <div className="loading-line" />
+                      <div className="loading-line" />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {doc && session && format === "ink" && playingInk && (
+              <InkPlayer
+                key={doc.id}
+                text={session.ydoc.getText("content")}
+                path={entry?.path || doc.path}
+                entries={entries}
+                accessQuery={accessQuery}
+                onClose={() => {
+                  setPlayingInk(false);
+                  surface.current
+                    ?.querySelector<HTMLButtonElement>(".ink-play-button")
+                    ?.focus();
+                }}
+              />
+            )}
+          </div>
+          <DocumentFooter
+            status={status}
+            doc={doc}
+            id={id}
+            text={session?.ydoc.getText("content")}
+          />
         </div>
-        <DocumentFooter
-          status={status}
-          doc={doc}
-          id={id}
-          text={session?.ydoc.getText("content")}
-        />
         <input
           ref={fileInput}
           className="visually-hidden"
@@ -636,107 +743,109 @@ export function DocumentWorkspace({
             e.target.value = "";
           }}
         />
-        <dialog
-          ref={dialog}
-          aria-labelledby="panel-title"
-          className="dialog"
-          onCancel={() => setPanel(null)}
-          onClick={(e) => {
-            if (e.target === dialog.current) setPanel(null);
-          }}
-        >
-          <div className="dialog-content">
-            <div className="dialog-heading">
-              <h2 id="panel-title">{panelTitle(panel)}</h2>
-              <IconButton label="Close dialog" onClick={() => setPanel(null)}>
-                <X size={18} />
-              </IconButton>
+        {active && (
+          <dialog
+            ref={dialog}
+            aria-labelledby="panel-title"
+            className="dialog"
+            onCancel={() => setPanel(null)}
+            onClick={(e) => {
+              if (e.target === dialog.current) setPanel(null);
+            }}
+          >
+            <div className="dialog-content">
+              <div className="dialog-heading">
+                <h2 id="panel-title">{panelTitle(panel)}</h2>
+                <IconButton label="Close dialog" onClick={() => setPanel(null)}>
+                  <X size={18} />
+                </IconButton>
+              </div>
+              {panel === "link" && doc?.edit && (
+                <LinkPicker
+                  entries={entries}
+                  selection={linkSelection?.quote || ""}
+                  onInsert={(url, label) => {
+                    const cell = editor.current?.insertLink(
+                      url,
+                      label,
+                      linkSelection?.anchor || null,
+                    );
+                    setPanel(null);
+                    requestAnimationFrame(() => {
+                      if (cell?.isConnected) cell.focus();
+                      else editor.current?.focus();
+                    });
+                  }}
+                />
+              )}
+              {panel === "share" && doc && !trashed && (
+                <DocumentSharePanel
+                  doc={doc}
+                  path={path ?? doc.path}
+                  filename={filename}
+                  name={name}
+                  onChange={updateShare}
+                />
+              )}
+              {panel === "folder-share" && config?.owner && shareFolderPath && (
+                <FolderShare
+                  key={shareFolderPath}
+                  path={shareFolderPath}
+                  name={name}
+                  onChanged={loadTree}
+                />
+              )}
+              {panel === "login" && (
+                <OwnerLoginForm
+                  apiKey={apiKey}
+                  setApiKey={setApiKey}
+                  busy={busy}
+                  onSubmit={login}
+                />
+              )}
+              {panel === "settings" && (
+                <WorkspaceSettings
+                  displayReport={capturedDisplay.current}
+                  config={config}
+                  id={id}
+                  doc={doc}
+                  session={session}
+                  endpoint={endpoint}
+                  name={name}
+                  saveName={saveName}
+                  files={files}
+                  toggleAppearance={toggleAppearance}
+                  lock={() =>
+                    action(async () => {
+                      await api("/api/logout", send("POST"));
+                      location.href = "/";
+                    })
+                  }
+                />
+              )}
+              {panel === "document" && doc && (
+                <DocumentOptions
+                  doc={doc}
+                  format={format}
+                  endpoint={endpoint()}
+                  formatting={formattingTools(true)}
+                  onDownload={() => {
+                    downloadDocument(doc, session);
+                    setPanel(null);
+                  }}
+                  onHistory={() => setPanel("history")}
+                  onRename={(path) => {
+                    setDoc((doc) => (doc ? { ...doc, path } : doc));
+                    files.renamed(doc.id, path);
+                    setPanel(null);
+                  }}
+                />
+              )}
             </div>
-            {panel === "link" && doc?.edit && (
-              <LinkPicker
-                entries={entries}
-                selection={linkSelection?.quote || ""}
-                onInsert={(url, label) => {
-                  const cell = editor.current?.insertLink(
-                    url,
-                    label,
-                    linkSelection?.anchor || null,
-                  );
-                  setPanel(null);
-                  requestAnimationFrame(() => {
-                    if (cell?.isConnected) cell.focus();
-                    else editor.current?.focus();
-                  });
-                }}
-              />
-            )}
-            {panel === "share" && doc && !trashed && (
-              <DocumentSharePanel
-                doc={doc}
-                path={path ?? doc.path}
-                filename={filename}
-                name={name}
-                onChange={updateShare}
-              />
-            )}
-            {panel === "folder-share" && config?.owner && shareFolderPath && (
-              <FolderShare
-                key={shareFolderPath}
-                path={shareFolderPath}
-                name={name}
-                onChanged={loadTree}
-              />
-            )}
-            {panel === "login" && (
-              <OwnerLoginForm
-                apiKey={apiKey}
-                setApiKey={setApiKey}
-                busy={busy}
-                onSubmit={login}
-              />
-            )}
-            {panel === "settings" && (
-              <WorkspaceSettings
-                displayReport={capturedDisplay.current}
-                config={config}
-                id={id}
-                doc={doc}
-                session={session}
-                endpoint={endpoint}
-                name={name}
-                saveName={saveName}
-                files={files}
-                toggleAppearance={toggleAppearance}
-                lock={() =>
-                  action(async () => {
-                    await api("/api/logout", send("POST"));
-                    location.href = "/";
-                  })
-                }
-              />
-            )}
-            {panel === "document" && doc && (
-              <DocumentOptions
-                doc={doc}
-                format={format}
-                endpoint={endpoint()}
-                formatting={formattingTools(true)}
-                onDownload={() => {
-                  downloadDocument(doc, session);
-                  setPanel(null);
-                }}
-                onHistory={() => setPanel("history")}
-                onRename={(path) => {
-                  setDoc((doc) => (doc ? { ...doc, path } : doc));
-                  files.renamed(doc.id, path);
-                  setPanel(null);
-                }}
-              />
-            )}
-          </div>
-        </dialog>
+          </dialog>
+        )}
       </main>
-      {panel === "history" && doc && (
+      {active && panel === "history" && doc && (
         <VersionHistory
           endpoint={endpoint}
           path={doc.path}
@@ -751,13 +860,14 @@ export function DocumentWorkspace({
           }}
         />
       )}
-      {linkTarget && doc && (
+      {active && linkTarget && doc && (
         <LinkPreview
           key={linkTarget.url}
           target={linkTarget}
           source={doc.id}
           token={sharedToken}
           onClose={closeLink}
+          tabActions={!sharedToken && workspace.tabs ? workspace : undefined}
           onDocument={(next) => {
             if (sharedToken && !config?.folder) {
               void session?.drafts
@@ -772,13 +882,21 @@ export function DocumentWorkspace({
           }}
         />
       )}
-      <div className="toast-region">
-        <Toast message={toast} onDismiss={dismiss} />
-        <FileActionToast files={files} />
-      </div>
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        <span key={files.announcement.seq}>{files.announcement.text}</span>
-      </div>
+      {active && (
+        <>
+          <div className="toast-region">
+            <Toast message={toast} onDismiss={dismiss} />
+            <FileActionToast files={files} />
+          </div>
+          <div
+            className="visually-hidden"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span key={files.announcement.seq}>{files.announcement.text}</span>
+          </div>
+        </>
+      )}
     </>
   );
 }

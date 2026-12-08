@@ -1862,6 +1862,20 @@ button:hover {
     }
   }
 }
+/* The smallest split panes need separate rows for find options and navigation. */
+@container (max-width: 300px) {
+  .find-tools,
+  .find-replace {
+    flex-wrap: wrap;
+  }
+  .find-options,
+  .find-replace > .find-field {
+    flex-basis: 100%;
+  }
+  .find-navigation {
+    margin-inline: 0 auto;
+  }
+}
 /* Found text: a quiet accent tint for every match, the blue selection with a
    firm accent edge for the current one. Hidden records never match. */
 .markdown-editor .cm-editor .cm-searchMatch,
@@ -4156,6 +4170,11 @@ th[aria-sort="descending"] .md-table-sort::after {
 .link-preview-title:hover {
   color: var(--accent);
 }
+.link-preview .link-preview-tab {
+  margin-block-start: 10px;
+  padding-inline: 8px;
+  gap: 6px;
+}
 .link-preview-description {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -4728,4 +4747,151 @@ th[aria-sort="descending"] .md-table-sort::after {
 }
 .md-csv button:disabled {
   opacity: 0.55;
+}
+
+/* Each keyed editor keeps its own selection and scroll container. In a split,
+   only the active document contributes the full-width controls. */
+.document-deck,
+.document-controls,
+.document-body {
+  display: contents;
+}
+.document-deck.multiple {
+  grid-area: 1 / 2;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  container: workspace / inline-size;
+  isolation: isolate;
+}
+.document-deck.multiple > .workspace {
+  display: contents;
+}
+.multiple .document-controls {
+  display: block;
+  grid-area: 1 / 1 / 2 / -1;
+  min-width: 0;
+}
+.multiple .document-body {
+  display: flex;
+  flex-direction: column;
+  grid-row: 3;
+  grid-column: var(--pane-column);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: workspace / inline-size;
+}
+.split .workspace:not(:first-of-type) .document-body {
+  border-inline-start: 1px solid var(--line);
+}
+.document-tab {
+  grid-row: 2;
+  grid-column: var(--pane-column);
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: 6px;
+  background: var(--subtle);
+  color: var(--muted);
+  border-block-end: 1px solid var(--line);
+}
+.workspace:not(:first-of-type) .document-tab {
+  border-inline-start: 1px solid var(--line);
+}
+.workspace[data-active="true"] .document-tab {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 2px var(--accent);
+  border-block-end-color: transparent;
+}
+.document-tab-name,
+.document-tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+.document-tab-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  height: 39px;
+  padding-inline: 16px 6px;
+  text-align: start;
+  font-size: var(--ui-control-size);
+}
+.document-tab-name[aria-pressed="true"] {
+  font-weight: var(--weight-semibold);
+}
+.document-tab-name bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.document-tab-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.document-tab-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.document-tab-name:hover {
+  color: var(--accent);
+}
+.pane-divider {
+  grid-row: 2 / 4;
+  justify-self: end;
+  width: 9px;
+  margin-inline-end: -4px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider:is(:hover, :active, :focus-visible) {
+  background: linear-gradient(
+    to right,
+    transparent 4px,
+    var(--accent) 4px 6px,
+    transparent 6px
+  );
+}
+.document-deck.compact .document-body {
+  grid-column: 1 / -1;
+}
+.document-deck.compact .workspace[data-active="false"] .document-body {
+  /* WebKit loses the reading position if the scroll container leaves layout. */
+  visibility: hidden;
+  pointer-events: none;
+}
+.document-deck.multiple .version-history {
+  grid-area: 1 / 1 / -1 / -1;
+  z-index: 3;
+}
+.document-deck.multiple:has(.version-history) > :is(.workspace, .pane-divider) {
+  visibility: hidden;
+}
+@container workspace (max-width: 540px) {
+  .multiple .document-body .statusbar {
+    padding-inline: 12px;
+    gap: 5px;
+  }
+  .multiple .document-body :is(.reading-time, .attachment-usage) {
+    display: none;
+  }
+}
+@container workspace (max-width: 370px) {
+  .multiple .document-body .footer-metrics > span {
+    display: none;
+  }
+}
+
+@container workspace (max-width: 650px) {
+  .multiple .document-body .document-canvas { padding-inline: clamp(14px, 5cqi, 30px); }
 }

@@ -1,20 +1,26 @@
 import { DocumentWorkspace } from "./document-workspace";
 import { useWorkspace, type Workspace } from "./workspace";
 import { McpAuthorization } from "./mcp-authorization";
+import { DocumentDeck } from "./document-deck";
 import { WorkspaceFrame } from "./workspace-frame";
 
 export function WorkspaceView({ workspace }: { workspace: Workspace }) {
-  // A document has one mounted state owner. Async callbacks from an unmounted
-  // owner cannot write to the next document's state. The frame around it,
-  // with the sidebar, holds no document state and stays mounted.
+  // Keep each document mounted when focus moves between panes.
+  const ids = workspace.tabs?.length ? workspace.tabs : [workspace.id];
   return (
     <WorkspaceFrame workspace={workspace}>
       {(frame) => (
-        <DocumentWorkspace
-          key={workspace.id || "empty"}
-          workspace={workspace}
-          frame={frame}
-        />
+        <DocumentDeck count={ids.length}>
+          {ids.map((id, index) => (
+            <DocumentWorkspace
+              key={id || "empty"}
+              workspace={workspace}
+              frame={frame}
+              id={id}
+              column={index + 1}
+            />
+          ))}
+        </DocumentDeck>
       )}
     </WorkspaceFrame>
   );

@@ -432,3 +432,26 @@ test("Alt-g adds the next visible occurrence, Sublime-style, even when read-only
     fixture.close();
   }
 });
+
+test("two open find panels toggle their own replace rows", () => {
+  const left = mount("left");
+  const right = mount("right");
+  try {
+    for (const pane of [left, right]) {
+      pane.key(pane.view.contentDOM, "f", { ctrlKey: true });
+    }
+    const a = left.control(".find-replace");
+    const b = right.control(".find-replace");
+    const initial = a.hidden;
+    assert.equal(b.hidden, initial);
+    left.click(".find-disclosure");
+    assert.equal(a.hidden, !initial);
+    assert.equal(b.hidden, initial);
+    right.click(".find-disclosure");
+    assert.equal(b.hidden, !initial);
+    assert.equal(a.hidden, !initial);
+  } finally {
+    left.close();
+    right.close();
+  }
+});

@@ -383,6 +383,26 @@ test("a late create cannot redirect a later choice, and a late rename keeps a la
   assert.ok(row("a.md") === null, "The rename did not bring the deleted row back");
 });
 
+test("a delayed create cannot replace a pane chosen again while it saved", async () => {
+  await open(workspaceFiles);
+  const original = workspace.id;
+  act(() => workspace.files.startCreate("file", ""));
+  const field = screen.getByRole("textbox", { name: "New document name" });
+  fireEvent.change(field, { target: { value: "Later" } });
+  const release = api.hold("POST /api/files");
+  key(field, "Enter");
+  await waitFor(() => assert.equal(field.readOnly, true));
+  act(() => {
+    workspace.openTab("a-md");
+    workspace.activateTab(original);
+  });
+  await act(async () => release());
+  await waitFor(() => assert.ok(row("Later.md")));
+  assert.equal(workspace.id, original);
+  assert.deepEqual(workspace.tabs, [original, "a-md"]);
+  await act(() => workspace.closeTab("a-md", async () => {}));
+});
+
 test("a waiting name field comes back into view, and one for a vanished item gives way", async () => {
   await open(workspaceFiles);
   row("Notes").focus();

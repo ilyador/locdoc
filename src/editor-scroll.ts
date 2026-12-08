@@ -1,6 +1,7 @@
 import { StateEffect } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import * as Y from "yjs";
+import { editorInputBelongsTo } from "./editor-input";
 
 // Keep the caret clear of the keyboard using CodeMirror's own scrolling.
 // WebKit rounds scrollTop: once the caret is within one pixel of its target,
@@ -191,7 +192,10 @@ export function rememberEditorScroll(
     if (fontChanged)
       document.fonts?.removeEventListener("loadingdone", fontChanged);
     for (const event of inputs)
-      window.removeEventListener(event, stopRestoring, true);
+      window.removeEventListener(event, interrupt, true);
+  };
+  const interrupt = (event: Event) => {
+    if (editorInputBelongsTo(pane, event)) stopRestoring();
   };
   // Only the document pane may scroll. CodeMirror's default scrolling also
   // walks page ancestors and can invoke native viewport scrolling on iOS.
@@ -212,7 +216,7 @@ export function rememberEditorScroll(
     following = saved;
     const current = () => active && following === saved;
     for (const event of inputs)
-      window.addEventListener(event, stopRestoring, {
+      window.addEventListener(event, interrupt, {
         capture: true,
         passive: true,
       });

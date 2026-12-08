@@ -705,3 +705,61 @@ test("a folder link visitor's tree lists folders, then documents, by their lates
   assert.equal(row("Drafts").getAttribute("aria-expanded"), "true");
   assert.equal(row("Final").getAttribute("aria-expanded"), "true");
 });
+
+test("folder tabs keep their bootstrap, restore only listed siblings and never cross into single links", async () => {
+  history.replaceState(null, "", "/s/folder-token?doc=b");
+  let folder = true;
+  globalThis.fetch = async () =>
+    response({
+      owner: false,
+      root: "",
+      guest: "guest",
+      publicUrl: location.origin,
+      ...(folder ? { folder: { name: "Notes", permission: "view" } } : {}),
+      entries: folder ? entries : [],
+      document: { id: new URLSearchParams(location.search).get("doc") || "b" },
+    });
+  const storage = window.sessionStorage;
+  storage.setItem("locdoc.tabs.owner", JSON.stringify(["b", "private"]));
+  try {
+    const first = renderHook(() => useWorkspace());
+    await waitFor(() => assert.equal(first.result.current.id, "b"));
+    assert.deepEqual(first.result.current.tabs, ["b"]);
+    const bootstrap = first.result.current.initialDocument;
+    act(() => first.result.current.openTab("a"));
+    assert.ok(
+      first.result.current.initialDocument === bootstrap,
+      "the background editor keeps its bootstrap",
+    );
+    assert.equal(location.search, "?doc=a");
+    const key = Object.keys(storage).find((key) =>
+      key.startsWith("locdoc.tabs.link."),
+    )!;
+    assert.ok(key && !key.includes("folder-token"));
+    assert.deepEqual(JSON.parse(storage.getItem(key)!), ["b", "a"]);
+    first.unmount();
+
+    storage.setItem(key, JSON.stringify(["b", "gone", "a", "a"]));
+    const second = renderHook(() => useWorkspace());
+    await waitFor(() => assert.equal(second.result.current.id, "a"));
+    assert.deepEqual(second.result.current.tabs, ["b", "a"]);
+    await act(async () => {
+      await second.result.current.closeTab("a", async () => {});
+    });
+    assert.equal(second.result.current.initialDocument, null);
+    assert.equal(location.search, "?doc=b");
+    second.unmount();
+
+    folder = false;
+    history.replaceState(null, "", "/s/folder-token");
+    storage.setItem(key, JSON.stringify(["b", "a"]));
+    const single = renderHook(() => useWorkspace());
+    await waitFor(() => assert.equal(single.result.current.id, "b"));
+    act(() => single.result.current.openTab("a"));
+    assert.deepEqual(single.result.current.tabs, ["b"]);
+    assert.equal(location.search, "");
+  } finally {
+    cleanup();
+    storage.clear();
+  }
+});

@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import type { Entry } from "./model";
-import type { SidebarScroll, SidebarView } from "./workspace";
+import type { SidebarScroll, SidebarView, Workspace } from "./workspace";
 import { documentTitle } from "./document-links";
 import type { FileActions } from "./file-actions";
 import { FileTree, type TreeRow } from "./file-tree";
@@ -136,6 +136,7 @@ export function DocumentSidebar({
   expanded,
   toggleFolder,
   choose,
+  tabActions,
   shareFolder,
   actions,
   label,
@@ -153,6 +154,7 @@ export function DocumentSidebar({
   expanded: Set<string>;
   toggleFolder: (path: string) => void;
   choose: (entry: Entry) => void;
+  tabActions?: Pick<Workspace, "tabs" | "openTab">;
   shareFolder?: (path: string) => void;
   actions?: ReactNode;
   label?: string;
@@ -320,6 +322,7 @@ export function DocumentSidebar({
               isOpen={isOpen}
               toggle={toggle}
               choose={choose}
+              tabActions={tabActions}
               shareFolder={shareFolder}
               prepare={prepare}
               empty={

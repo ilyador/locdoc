@@ -1,7 +1,8 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type * as Y from "yjs";
 import { CommentComposer, CommentThread } from "./comments";
 import type { EditorHandle, Selection } from "./editor-types";
+import { editorInputBelongsTo } from "./editor-input";
 import { normalizePresence } from "./presence";
 import { useComments } from "./use-comments";
 
@@ -12,6 +13,7 @@ type Action = (fn: () => Promise<void>) => Promise<boolean>;
 // The open comment conversation and its form drafts. A new-comment draft and
 // each reply draft keep their text until the server accepts them.
 export function useConversation({
+  surface,
   editor,
   endpoint,
   ready,
@@ -20,6 +22,7 @@ export function useConversation({
   name,
   action,
 }: {
+  surface: RefObject<HTMLElement | null>;
   editor: RefObject<EditorHandle | null>;
   endpoint: (suffix: string) => string;
   ready: boolean;
@@ -28,6 +31,7 @@ export function useConversation({
   name: string;
   action: Action;
 }) {
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [newCommentDraft, setNewCommentDraft] = useState<{
     conversation: DraftConversation;
@@ -55,6 +59,9 @@ export function useConversation({
   useEffect(() => {
     if (!commentsOpen) return;
     const dismiss = (event: MouseEvent) => {
+      // The pane remains mounted when CodeMirror scrolls the form out of its DOM.
+      if (!surface.current || !editorInputBelongsTo(surface.current, event))
+        return;
       // Keep the original event path: Cancel may remove its own form before
       // this listener runs. Waiting for click also preserves editor caret hit
       // testing and avoids dismissing while a touch gesture is just scrolling.
@@ -71,10 +78,10 @@ export function useConversation({
     };
     document.addEventListener("click", dismiss);
     return () => document.removeEventListener("click", dismiss);
-  }, [commentsOpen]);
+  }, [commentsOpen, surface]);
   const start = () => {
     if (selection) {
-      document.getElementById("new-comment")?.focus();
+      composer.current?.focus();
       return;
     }
     if (newCommentDraft) {
@@ -94,7 +101,7 @@ export function useConversation({
       editor.current?.revealComment(conversation.id);
     if (conversation?.kind === "draft") {
       editor.current?.revealComment();
-      document.getElementById("new-comment")?.focus({ preventScroll: true });
+      composer.current?.focus({ preventScroll: true });
     }
   }, [conversation]);
   const author = () => normalizePresence({ name })?.name || "Guest";
@@ -150,6 +157,7 @@ export function useConversation({
       : undefined;
   };
   return {
+    composer,
     comments,
     conversation,
     selection,
@@ -191,6 +199,7 @@ export function CommentConversation({
     <section className="inline-conversation" aria-label="Comment conversation">
       {selection ? (
         <CommentComposer
+          inputRef={thread.composer}
           draft={thread.newCommentBody}
           onDraftChange={thread.editNewComment}
           busy={busy}

@@ -219,15 +219,7 @@ function useWritingAppearance(format: DocumentFormat, device: WritingDevice) {
       ),
   };
 }
-export function useAppearance() {
-  const [device, setDevice] = useState(writingDevice);
-  useEffect(() => {
-    const update = () => setDevice(writingDevice());
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-  const markdown = useWritingAppearance("markdown", device);
-  const fountain = useWritingAppearance("fountain", device);
+export function useWorkspaceTheme() {
   const [theme, setTheme] = useState(
     localStorage.getItem("locdoc.theme") || "auto",
   );
@@ -242,7 +234,26 @@ export function useAppearance() {
     preference.addEventListener("change", apply);
     return () => preference.removeEventListener("change", apply);
   }, [theme]);
+  return { theme, setTheme };
+}
+
+// An open pane keeps its own typography. Changes also set the browser
+// defaults for documents opened later. The color theme spans the window.
+export function usePaneAppearance({
+  theme,
+  setTheme,
+}: ReturnType<typeof useWorkspaceTheme>) {
+  const [device, setDevice] = useState(writingDevice);
+  useEffect(() => {
+    const update = () => setDevice(writingDevice());
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  const markdown = useWritingAppearance("markdown", device);
+  const fountain = useWritingAppearance("fountain", device);
   return {
+    theme,
+    setTheme,
     // Plain text shares the Markdown writing profile: the same font, sizes,
     // spacing and width apply to both prose formats.
     forFormat: (format: DocumentFormat) => ({
@@ -251,6 +262,9 @@ export function useAppearance() {
       setTheme,
     }),
   };
+}
+export function useAppearance() {
+  return usePaneAppearance(useWorkspaceTheme());
 }
 export function AppearancePanel({
   owner,
@@ -701,8 +715,10 @@ export function AppearancePanel({
         )}
         {tab !== "theme" && (
           <p className="appearance-scope">
-            For all{" "}
-            {format === "fountain" ? "Fountain" : "Markdown, Ink and plain text"}{" "}
+            Also used when opening{" "}
+            {format === "fountain"
+              ? "Fountain"
+              : "Markdown, Ink and plain text"}{" "}
             files in this browser.
           </p>
         )}

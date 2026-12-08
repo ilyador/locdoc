@@ -31,6 +31,7 @@ import {
   Path,
   PencilSimple,
   ShareNetwork,
+  Tabs,
   Trash,
 } from "@phosphor-icons/react";
 import { ContextMenu, type MenuEntry, type MenuPosition } from "./context-menu";
@@ -50,7 +51,7 @@ import { mac, shortcuts } from "./shortcuts";
 import { isolateName, isolatePath } from "./bidi";
 import { Abbreviated, PathText } from "./ui";
 import { keyedChunks, treeChunks } from "./tree-chunks";
-import type { SidebarView } from "./workspace";
+import { MAX_TABS, type SidebarView, type Workspace } from "./workspace";
 
 export type TreeRow =
   | {
@@ -79,7 +80,7 @@ type Menu = {
 // What a row does with its events, handled by the tree.
 type RowHandlers = {
   focus: (path: string) => void;
-  click: (entry: Entry) => void;
+  click: (entry: Entry, inTab: boolean) => void;
   focusRow: (path: string, scroll: boolean) => void;
   toggleChapters: (entry: Entry) => void;
   contextMenu: (entry: Entry, event: MouseEvent) => void;
@@ -214,7 +215,7 @@ const TreeEntry = memo(function TreeEntry({
   dragging,
   menuOpen,
   menuButton,
-  owner,
+  hasMenu,
   share,
   draggable,
   handlers,
@@ -241,7 +242,7 @@ const TreeEntry = memo(function TreeEntry({
   dragging: boolean;
   menuOpen: boolean;
   menuButton: boolean;
-  owner: boolean;
+  hasMenu: boolean;
   share: boolean;
   draggable: boolean;
   handlers: RefObject<RowHandlers>;
@@ -301,10 +302,10 @@ const TreeEntry = memo(function TreeEntry({
       }}
       onClick={(event: MouseEvent) => {
         if (editing || event.defaultPrevented) return;
-        handlers.current.click(e);
+        handlers.current.click(e, event.ctrlKey || event.metaKey);
       }}
       onContextMenu={(event) => {
-        if (!owner || editing) return;
+        if (!hasMenu || editing) return;
         event.preventDefault();
         event.stopPropagation();
         handlers.current.contextMenu(e, event);
@@ -394,7 +395,7 @@ const TreeEntry = memo(function TreeEntry({
               )}
             </span>
           )}
-          {(owner || share) && (
+          {(hasMenu || share) && (
             <span className="tree-actions">
               {share && (
                 <button
@@ -412,7 +413,7 @@ const TreeEntry = memo(function TreeEntry({
                   <ShareNetwork size={16} />
                 </button>
               )}
-              {owner && (
+              {hasMenu && (
                 <button
                   type="button"
                   className="icon-button tree-action tree-more"
@@ -461,7 +462,7 @@ const rowPath = (element: Element | null) =>
 
 // A VS Code-style ARIA tree: one row takes Tab focus, arrows move between
 // visible rows, Right and Left open, close and climb folders, Enter opens,
-// and owners get F2, Delete, a context menu and drag and drop.
+// and owners get F2, Delete and drag and drop.
 export function FileTree({
   view,
   rows,
@@ -472,6 +473,7 @@ export function FileTree({
   isOpen,
   toggle,
   choose,
+  tabActions,
   shareFolder,
   prepare,
   empty,
@@ -485,6 +487,7 @@ export function FileTree({
   isOpen: (path: string) => boolean;
   toggle: (path: string) => void;
   choose: (entry: Entry) => void;
+  tabActions?: Pick<Workspace, "tabs" | "openTab">;
   shareFolder?: (path: string) => void;
   prepare?: () => Promise<void>;
   empty: ReactNode;
@@ -656,9 +659,30 @@ export function FileTree({
       run: () => void files!.move(entry, path, { focus: true }),
     }));
   };
+  const canOpenTab = (entry: Entry) =>
+    !!tabActions && entry.kind === "file" && !!entry.id;
+  const atTabLimit = (id: string) =>
+    !!tabActions &&
+    tabActions.tabs.length >= MAX_TABS &&
+    !tabActions.tabs.includes(id);
   const menuItems = (path: string | null): MenuEntry[] => {
-    if (!files) return [];
     const entry = entryAt(path);
+    const tab: MenuEntry[] = [];
+    if (tabActions && entry?.kind === "file" && entry.id) {
+      const id = entry.id;
+      const full = atTabLimit(id);
+      tab.push({
+        label: "Open in tab",
+        icon: Tabs,
+        disabled: full,
+        detail: full ? `Close a tab (${MAX_TABS} max)` : undefined,
+        shortcut: full ? undefined : mac ? "⌘↵" : "Ctrl+Enter",
+        keys: mac ? "Meta+Enter" : "Control+Enter",
+        run: () => tabActions.openTab(id),
+      });
+    }
+    if (!files?.owner) return tab;
+    if (tab.length) tab.push({ kind: "separator" });
     const create = (folder: string): MenuEntry[] =>
       view === "date"
         ? [
@@ -726,6 +750,7 @@ export function FileTree({
     };
     if (view === "date")
       return [
+        ...tab,
         rename,
         duplicate,
         { kind: "separator" },
@@ -734,6 +759,7 @@ export function FileTree({
         deletion,
       ];
     return [
+      ...tab,
       ...create(folder ? entry.path : parentPath(entry.path)),
       { kind: "separator" },
       ...(folder && shareFolder
@@ -761,7 +787,6 @@ export function FileTree({
     ];
   };
   const openMenu = (path: string | null, at: MenuPosition, focusFirst: boolean, fromButton = false) => {
-    if (!owner) return;
     if (path) focusRow(path, false);
     setMenu({ path, at, focusFirst, fromButton });
   };
@@ -781,6 +806,14 @@ export function FileTree({
       : { x: 0, y: 0 };
   };
 
+  const activate = (entry: Entry, inTab: boolean) => {
+    if (entry.kind === "folder") toggle(entry.path);
+    else if (inTab && tabActions && entry.id) {
+      if (atTabLimit(entry.id))
+        openMenu(entry.path, menuAtRow(entry.path), false);
+      else tabActions.openTab(entry.id);
+    } else choose(entry);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const target = event.target as HTMLElement;
     if (target.getAttribute("role") !== "treeitem" || !target.dataset.path)
@@ -860,18 +893,20 @@ export function FileTree({
     }
     if (key === "Enter" || key === " ") {
       event.preventDefault();
-      if (folder) toggle(path);
-      else choose(entry);
+      activate(entry, key === "Enter" && (event.ctrlKey || event.metaKey));
+      return;
+    }
+    if (
+      (owner || canOpenTab(entry)) &&
+      ((event.shiftKey && key === "F10") || key === "ContextMenu")
+    ) {
+      event.preventDefault();
+      keyMenu.current = Date.now();
+      openMenu(path, menuAtRow(path), true);
       return;
     }
     if (!owner || !files) {
       typeahead(event, index);
-      return;
-    }
-    if ((event.shiftKey && key === "F10") || key === "ContextMenu") {
-      event.preventDefault();
-      keyMenu.current = Date.now();
-      openMenu(path, menuAtRow(path), true);
       return;
     }
     if (key === "F2") {
@@ -987,10 +1022,9 @@ export function FileTree({
     focus: (path) => setCursor(path),
     focusRow,
     toggleChapters,
-    click: (entry) => {
+    click: (entry, inTab) => {
       focusRow(entry.path, false);
-      if (entry.kind === "folder") toggle(entry.path);
-      else choose(entry);
+      activate(entry, inTab);
     },
     contextMenu: (entry, event) => {
       // A keyboard menu key may also send this event.
@@ -1102,7 +1136,7 @@ export function FileTree({
         dragging={dragging === e.path}
         menuOpen={menu?.path === e.path}
         menuButton={menu?.path === e.path && menu.fromButton}
-        owner={owner}
+        hasMenu={owner || canOpenTab(e)}
         share={folder && !!shareFolder}
         draggable={canDrag}
         handlers={handlers}
@@ -1202,7 +1236,7 @@ export function FileTree({
         </ul>
       )}
       {!entryRows.length && empty}
-      {menu && files && (
+      {menu && (
         <ContextMenu
           label={
             menu.path ? `Actions for ${baseName(menu.path)}` : "Workspace actions"

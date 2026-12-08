@@ -17,7 +17,7 @@ const touch = stylesheet.replace(/@media ([^{]+)\{/g, (rule, query) =>
     : rule,
 );
 
-let render, cleanup;
+let render, cleanup, fireEvent;
 let DocumentSidebar, useFileActions;
 let style: HTMLStyleElement;
 before(async () => {
@@ -59,7 +59,7 @@ before(async () => {
     }) as any;
   style = document.querySelector("style")!;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  ({ render, cleanup } = await import("@testing-library/react"));
+  ({ render, cleanup, fireEvent } = await import("@testing-library/react"));
   ({ DocumentSidebar } = await import("../src/document-sidebar.tsx"));
   ({ useFileActions } = await import("../src/file-actions.ts"));
 });
@@ -87,9 +87,19 @@ const entries = [
   },
 ];
 
-function Sidebar({ view }: { view: "date" | "folders" }) {
+function Sidebar({
+  view,
+  tabActions,
+  owner = true,
+  choose = () => {},
+}: {
+  view: "date" | "folders";
+  tabActions?: { tabs: string[]; openTab: (id: string) => void };
+  owner?: boolean;
+  choose?: (entry: { id: string }) => void;
+}) {
   const files = useFileActions({
-    owner: true,
+    owner,
     root: "/tmp/fixture",
     entries,
     patchEntries() {},
@@ -112,8 +122,9 @@ function Sidebar({ view }: { view: "date" | "folders" }) {
         setView={() => {}}
         expanded={new Set(["Notes"])}
         toggleFolder={() => {}}
-        choose={() => {}}
-        shareFolder={() => {}}
+        choose={choose}
+        tabActions={tabActions}
+        shareFolder={owner ? () => {} : undefined}
         fileActions={files}
         prepare={async () => {}}
       />
@@ -121,6 +132,84 @@ function Sidebar({ view }: { view: "date" | "folders" }) {
     </aside>
   );
 }
+
+test("desktop row menus and modifiers open tabs without changing ordinary navigation", () => {
+  for (const view of ["folders", "date"] as const) {
+    const calls: string[] = [];
+    const page = render(
+      <Sidebar
+        view={view}
+        choose={({ id }) => calls.push("choose " + id)}
+        tabActions={{
+          tabs: ["trip"],
+          openTab: (id) => calls.push("tab " + id),
+        }}
+      />,
+    );
+    const file = page.container.querySelector(
+      '[data-path="Shopping list.txt"]',
+    )!;
+    fireEvent.click(file);
+    fireEvent.click(file, { ctrlKey: true });
+    fireEvent.click(file, { metaKey: true });
+    fireEvent.keyDown(file, { key: "Enter", ctrlKey: true });
+    fireEvent.contextMenu(file);
+    assert.ok(page.getByRole("menuitem", { name: /Rename/ }));
+    fireEvent.click(page.getByRole("menuitem", { name: /Open in tab/ }));
+    assert.deepEqual(calls, [
+      "choose list",
+      "tab list",
+      "tab list",
+      "tab list",
+      "tab list",
+    ]);
+    if (view === "folders") {
+      fireEvent.contextMenu(
+        page.container.querySelector('[data-path="Notes"]')!,
+      );
+      assert.ok(page.queryByRole("menuitem", { name: /Open in tab/ }) === null);
+    }
+    cleanup();
+  }
+});
+
+test("shared folders expose only tab navigation and explain the limit without replacing a document", () => {
+  const opened: string[] = [];
+  const openTab = (id: string) => opened.push(id);
+  const sidebar = (tabs?: string[]) => (
+    <Sidebar
+      view="folders"
+      owner={false}
+      tabActions={tabs && { tabs, openTab }}
+      choose={({ id }) => opened.push("choose " + id)}
+    />
+  );
+  const page = render(sidebar());
+  const file = page.container.querySelector('[data-path="Shopping list.txt"]')!;
+  assert.ok(file.querySelector(".tree-more") === null);
+  fireEvent.click(file, { ctrlKey: true });
+  page.rerender(sidebar(["trip"]));
+  fireEvent.click(file.querySelector(".tree-more")!);
+  assert.equal(page.getAllByRole("menuitem").length, 1);
+  fireEvent.click(page.getByRole("menuitem", { name: /Open in tab/ }));
+
+  page.rerender(sidebar(["trip", "b", "c", "d"]));
+  fireEvent.click(file, { metaKey: true });
+  const full = page.getByRole("menuitem", { name: /Close a tab .*4 max/ });
+  assert.equal(full.getAttribute("aria-disabled"), "true");
+  fireEvent.click(full);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.keyDown(file, { key: "ContextMenu" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  assert.ok(
+    document.activeElement === file,
+    "Escape returns to the row at the limit",
+  );
+  fireEvent.click(page.container.querySelector('[data-path^="Notes/"]')!, {
+    ctrlKey: true,
+  });
+  assert.deepEqual(opened, ["choose list", "list", "trip"]);
+});
 
 function rowStyles(view: "date" | "folders", path: string) {
   const page = render(<Sidebar view={view} />);

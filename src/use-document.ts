@@ -81,13 +81,6 @@ export function useDocument(
     setTrashed(null);
     setStatus("Connecting");
     verify.current = null;
-    if (!sharedToken) {
-      try {
-        localStorage.setItem("locdoc.document", id);
-      } catch {
-        /* Navigation still works without browser storage. */
-      }
-    }
     const loaded =
       !reload && initialDocument?.id === id ? initialDocument : null;
     (loaded

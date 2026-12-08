@@ -118,6 +118,7 @@ export function useFileActions({
   patchEntries,
   loadTree,
   currentId,
+  navigationVersion,
   navigate,
   setExpanded,
   view,
@@ -131,6 +132,7 @@ export function useFileActions({
   patchEntries: (update: (entries: Entry[]) => Entry[]) => void;
   loadTree: () => Promise<void>;
   currentId: () => string | null;
+  navigationVersion?: () => number;
   navigate: (
     from: string | null,
     next: string | null,
@@ -390,6 +392,7 @@ export function useFileActions({
     const seq = ++actionSeq.current;
     const path = joinPath(current.parent, check.name);
     const from = currentId();
+    const version = navigationVersion?.();
     const saving = { ...current, saving: true, error: "" };
     setEdit(saving);
     // This edit cannot be replaced while it saves; never touch a newer one.
@@ -447,7 +450,8 @@ export function useFileActions({
         }
       }
       announce(`Created ${isolateName(check.name)}.`);
-      if (!id) return;
+      // Leaving a pane and coming back is a newer choice, even with the same id.
+      if (!id || navigationVersion?.() !== version) return;
       editorFocus.current = id;
       let moved = false;
       try {

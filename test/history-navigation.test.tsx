@@ -1,7 +1,6 @@
 import { before, after, afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { JSDOM } from "jsdom";
-import "fake-indexeddb/auto";
+import { workspaceDOM } from "./fixtures/workspace-dom.ts";
 import React from "react";
 import { fileApi } from "./fixtures/file-api.ts";
 
@@ -13,67 +12,7 @@ let api: ReturnType<typeof fileApi>;
 let workspace;
 
 before(async () => {
-  const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
-    url: "http://localhost/",
-    pretendToBeVisual: true,
-  });
-  for (const key of [
-    "window",
-    "Window",
-    "document",
-    "location",
-    "history",
-    "localStorage",
-    "navigator",
-    "Node",
-    "Element",
-    "HTMLElement",
-    "HTMLVideoElement",
-    "MutationObserver",
-    "DOMRect",
-    "getComputedStyle",
-    "requestAnimationFrame",
-    "cancelAnimationFrame",
-  ])
-    Object.defineProperty(globalThis, key, {
-      value:
-        typeof dom.window[key] === "function" &&
-        ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"].includes(key)
-          ? dom.window[key].bind(dom.window)
-          : dom.window[key],
-      configurable: true,
-      writable: true,
-    });
-  window.matchMedia = () =>
-    ({ matches: false, addEventListener() {}, removeEventListener() {} }) as any;
-  window.HTMLDialogElement.prototype.showModal = function () {
-    this.open = true;
-  };
-  window.HTMLDialogElement.prototype.close = function () {
-    this.open = false;
-  };
-  window.Range.prototype.getClientRects = () => [] as any;
-  window.Range.prototype.getBoundingClientRect = () => new window.DOMRect();
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as any;
-  // Document sockets never open here; tests drive the HTTP contract.
-  globalThis.WebSocket = class {
-    static OPEN = 1;
-    static CONNECTING = 0;
-    static CLOSING = 2;
-    static CLOSED = 3;
-    readyState = 0;
-    send() {}
-    close() {
-      this.readyState = 3;
-      this.onclose?.({});
-    }
-    onclose;
-  } as any;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  workspaceDOM();
   ({ render, fireEvent, screen, waitFor, cleanup, act } =
     await import("@testing-library/react"));
   ({ WorkspaceView } = await import("../src/app.tsx"));
@@ -216,4 +155,178 @@ test("a document that cannot store its drafts keeps its address when Back is pre
   await traverse(() => history.back());
   await waitFor(() => assert.equal(workspace.id, "a-md"));
   assert.equal(location.pathname, "/d/a-md");
+});
+
+async function tabWorkspace() {
+  const { renderHook } = await import("@testing-library/react");
+  api = fileApi(["a.md", "b.md", "c.md", "d.md", "e.md"]);
+  globalThis.fetch = api.fetch as typeof fetch;
+  const hook = renderHook(() => useWorkspace());
+  await waitFor(() => assert.equal(hook.result.current.entries.length, 5));
+  return hook;
+}
+
+test("tabs focus existing documents, replace in place and restore in this browser session", async () => {
+  history.replaceState(null, "", "/");
+  localStorage.setItem("locdoc.document", "a-md");
+  const first = await tabWorkspace();
+  try {
+    const { openTab, activateTab, navigate, closeTab } = first.result.current;
+    act(() => {
+      openTab("b-md");
+      openTab("c-md");
+      openTab("d-md");
+      openTab("e-md");
+    });
+    const all = ["a-md", "b-md", "c-md", "d-md"];
+    assert.deepEqual(first.result.current.tabs, all);
+    assert.equal(first.result.current.id, "d-md");
+    act(() => openTab("c-md"));
+    assert.deepEqual(first.result.current.tabs, all);
+    assert.equal(location.pathname, "/d/c-md");
+    const unexpected = async () => assert.fail("this document stays mounted");
+    await act(async () => {
+      assert.equal(await navigate("c-md", "b-md", unexpected), true);
+    });
+    assert.equal(location.pathname, "/d/b-md");
+    assert.deepEqual(first.result.current.tabs, all);
+    let flushed = 0;
+    await act(async () => {
+      assert.equal(
+        await navigate("b-md", "e-md", async () => {
+          flushed++;
+        }),
+        true,
+      );
+    });
+    assert.equal(flushed, 1);
+    assert.deepEqual(first.result.current.tabs, [
+      "a-md",
+      "e-md",
+      "c-md",
+      "d-md",
+    ]);
+    await act(async () => {
+      assert.equal(await closeTab("e-md", async () => {}), true);
+    });
+    assert.equal(first.result.current.id, "c-md", "prefer the next neighbor");
+    act(() => activateTab("a-md"));
+    const length = history.length;
+    await act(async () => {
+      assert.equal(await closeTab("d-md", async () => {}), true);
+    });
+    assert.equal(first.result.current.id, "a-md");
+    assert.equal(
+      history.length,
+      length,
+      "closing a background tab preserves history",
+    );
+    assert.equal(localStorage.getItem("locdoc.document"), "a-md");
+    first.unmount();
+    const restored = await tabWorkspace();
+    assert.deepEqual(restored.result.current.tabs, ["a-md", "c-md"]);
+    assert.equal(restored.result.current.id, "a-md");
+    act(() => restored.result.current.activateTab("c-md"));
+    await act(async () => {
+      assert.equal(
+        await restored.result.current.closeTab("c-md", async () => {}),
+        true,
+      );
+      assert.equal(
+        await restored.result.current.closeTab("a-md", unexpected),
+        false,
+      );
+    });
+    assert.equal(
+      restored.result.current.id,
+      "a-md",
+      "fall back to the previous neighbor",
+    );
+    assert.deepEqual(restored.result.current.tabs, ["a-md"]);
+    assert.equal(window.sessionStorage.getItem("locdoc.tabs.owner"), null);
+  } finally {
+    cleanup();
+    window.sessionStorage.clear();
+  }
+});
+
+test("failed or superseded draft prepares cannot remove a tab or redirect a later choice", async () => {
+  history.replaceState(null, "", "/");
+  localStorage.setItem("locdoc.document", "a-md");
+  const { result } = await tabWorkspace();
+  try {
+    const { openTab, activateTab, closeTab, navigate } = result.current;
+    act(() => openTab("b-md"));
+    const fail = async () => {
+      throw Error("cannot store drafts");
+    };
+    await assert.rejects(closeTab("a-md", fail), /cannot store drafts/);
+    await assert.rejects(navigate("b-md", "c-md", fail), /cannot store drafts/);
+    assert.deepEqual(result.current.tabs, ["a-md", "b-md"]);
+    assert.equal(result.current.id, "b-md");
+
+    const delayed = Promise.withResolvers<void>();
+    const pending = closeTab("a-md", () => delayed.promise);
+    act(() => activateTab("a-md"));
+    delayed.resolve();
+    assert.equal(await pending, false);
+    const later = Promise.withResolvers<void>();
+    const replacing = navigate("a-md", "c-md", () => later.promise);
+    act(() => {
+      activateTab("b-md");
+      activateTab("a-md");
+    });
+    later.resolve();
+    assert.equal(await replacing, false);
+    assert.deepEqual(result.current.tabs, ["a-md", "b-md"]);
+    assert.equal(location.pathname, "/d/a-md");
+  } finally {
+    cleanup();
+    window.sessionStorage.clear();
+  }
+});
+
+test("blocked session storage leaves tabs and navigation usable", async () => {
+  history.replaceState(null, "", "/");
+  localStorage.setItem("locdoc.document", "a-md");
+  const storage = Object.getOwnPropertyDescriptor(window, "sessionStorage")!;
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    get() {
+      throw Error("storage blocked");
+    },
+  });
+  try {
+    const { result } = await tabWorkspace();
+    act(() => result.current.openTab("b-md"));
+    assert.deepEqual(result.current.tabs, ["a-md", "b-md"]);
+    assert.equal(location.pathname, "/d/b-md");
+  } finally {
+    cleanup();
+    Object.defineProperty(window, "sessionStorage", storage);
+  }
+});
+
+test("owner tabs wait for sign-in and survive the login prompt", async () => {
+  const { renderHook } = await import("@testing-library/react");
+  history.replaceState(null, "", "/");
+  localStorage.setItem("locdoc.document", "a-md");
+  const saved = JSON.stringify(["a-md", "b-md"]);
+  window.sessionStorage.setItem("locdoc.tabs.owner", saved);
+  globalThis.fetch = async () =>
+    Response.json({ owner: false, root: "", guest: "guest" });
+  try {
+    const signedOut = renderHook(() => useWorkspace());
+    await waitFor(() =>
+      assert.equal(signedOut.result.current.config?.owner, false),
+    );
+    assert.deepEqual(signedOut.result.current.tabs, ["a-md"]);
+    assert.equal(window.sessionStorage.getItem("locdoc.tabs.owner"), saved);
+    signedOut.unmount();
+    const owner = await tabWorkspace();
+    assert.deepEqual(owner.result.current.tabs, ["a-md", "b-md"]);
+  } finally {
+    cleanup();
+    window.sessionStorage.clear();
+  }
 });

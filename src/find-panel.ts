@@ -289,8 +289,9 @@ function iconButton(className: string, label: string, glyph: string) {
   return button;
 }
 
-// The replace row's disclosure is a per-tab preference.
-let replaceExpanded = false;
+// New find panels inherit the last choice in this tab. An already open
+// panel keeps its own disclosure when another document changes theirs.
+let defaultReplaceExpanded = false;
 let panels = 0;
 const countLimit = 9999;
 
@@ -307,6 +308,7 @@ class FindPanel implements Panel {
     "caseSensitive" | "regexp" | "wholeWord",
     HTMLButtonElement
   >;
+  private replaceExpanded = defaultReplaceExpanded;
   private readonly disclosure: HTMLButtonElement;
   private readonly replaceRow: HTMLElement;
   private readonly count: HTMLElement;
@@ -326,9 +328,10 @@ class FindPanel implements Panel {
     this.disclosure = iconButton("find-disclosure", "Toggle replace", "caret");
     this.disclosure.setAttribute("aria-controls", `${id}-replace`);
     this.disclosure.onclick = () => {
-      replaceExpanded = !replaceExpanded;
+      this.replaceExpanded = !this.replaceExpanded;
+      defaultReplaceExpanded = this.replaceExpanded;
       this.syncAccess();
-      if (replaceExpanded) this.replaceField.focus();
+      if (this.replaceExpanded) this.replaceField.focus();
     };
     const field = element("div", "find-field");
     // Hebrew searches read right to left as they are typed.
@@ -548,7 +551,7 @@ class FindPanel implements Panel {
   // Replacing edits the document: only offer it while this user may edit.
   private syncAccess() {
     const writable = !this.view.state.readOnly;
-    const open = writable && replaceExpanded;
+    const open = writable && this.replaceExpanded;
     this.disclosure.hidden = !writable;
     this.disclosure.setAttribute("aria-expanded", String(open));
     if (!open && this.replaceRow.contains(document.activeElement))

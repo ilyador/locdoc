@@ -3904,3 +3904,100 @@ test("trailing source comments do not create another empty heading fragment", as
   awareness.destroy();
   ydoc.destroy();
 });
+
+test("comment drafts and their focus stay with the pane that opened them", async () => {
+  const { CommentConversation, useConversation } =
+    await import("../src/document-conversation");
+  function Pane() {
+    const surface = React.useRef<HTMLElement>(null);
+    const thread = useConversation({
+      surface,
+      editor: { current: null },
+      endpoint: () => "",
+      ready: false,
+      source: undefined,
+      plain: false,
+      name: "",
+      action: async () => false,
+    });
+    return (
+      <main ref={surface} className="workspace">
+        <button className="document-tab">Switch</button>
+        <button data-comment-control onClick={thread.start}>
+          Comment
+        </button>
+        {thread.commentsOpen && (
+          <CommentConversation thread={thread} busy={false} editable />
+        )}
+      </main>
+    );
+  }
+  render(
+    <>
+      <Pane />
+      <Pane />
+    </>,
+  );
+  const [left, right] = screen.getAllByRole("button", { name: "Comment" });
+  fireEvent.click(left);
+  const first = screen.getByLabelText("New comment");
+  fireEvent.change(first, { target: { value: "First draft" } });
+  fireEvent.click(right);
+  const second = screen.getAllByLabelText("New comment")[1];
+  assert.ok(
+    document.activeElement === second,
+    "opening a second draft focuses its own form",
+  );
+  fireEvent.click(left);
+  assert.ok(
+    document.activeElement === first,
+    "returning to the first draft focuses it",
+  );
+  fireEvent.click(left.closest("main").querySelector(".document-tab"));
+  assert.ok(first.isConnected, "switching panes leaves its conversation open");
+  fireEvent.click(right.closest("main"));
+  assert.ok(
+    first.isConnected,
+    "clicking outside in another pane leaves this draft open",
+  );
+  assert.equal(first.value, "First draft");
+  assert.equal(second.isConnected, false);
+});
+
+test("table pickers associate controls and handle Escape within their own pane", async () => {
+  const { TablePicker } = await import("../src/table-picker");
+  render(
+    <>
+      <main>
+        <TablePicker onInsert={() => {}} />
+      </main>
+      <main>
+        <TablePicker onInsert={() => {}} />
+      </main>
+    </>,
+  );
+  const [left, right] = screen.getAllByRole("button", { name: "Insert table" });
+  fireEvent.click(left);
+  const leftId = left.getAttribute("aria-controls");
+  assert.ok(
+    leftId && left.parentElement.contains(document.getElementById(leftId)),
+  );
+  fireEvent.keyDown(right, { key: "Escape" });
+  assert.equal(left.getAttribute("aria-expanded"), "true");
+  fireEvent.click(right);
+  const rightId = right.getAttribute("aria-controls");
+  assert.ok(rightId && rightId !== leftId);
+  const grid = document
+    .getElementById(rightId)!
+    .querySelector('[role="grid"]')!;
+  const description = document.getElementById(
+    grid.getAttribute("aria-describedby")!,
+  );
+  assert.ok(right.parentElement.contains(description));
+  fireEvent.keyDown(grid, { key: "Escape" });
+  assert.equal(right.getAttribute("aria-expanded"), "false");
+  assert.ok(
+    document.activeElement === right,
+    "Escape returns to the matching trigger",
+  );
+});

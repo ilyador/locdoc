@@ -885,3 +885,42 @@ test("continuous scrolling coalesces position reads and writes and another tab c
     prototype.setItem = original;
   }
 });
+
+test("input interrupts only the intended pane's pending reading position", () => {
+  function workspace(active: boolean) {
+    const host = document.body.appendChild(document.createElement("main"));
+    host.className = "workspace";
+    host.dataset.active = String(active);
+    const page = open(active ? "left" : "right");
+    host.append(page.pane);
+    return page;
+  }
+  const left = workspace(true);
+  const right = workspace(false);
+  const jump = () => {
+    for (const page of [left, right])
+      page.jump(page.text.toString().indexOf("line 45\n"));
+  };
+  jump();
+  for (const name of ["document-tab", "pane-divider"]) {
+    const control = left.pane.parentElement!.appendChild(
+      document.createElement("button"),
+    );
+    control.className = name;
+    control.dispatchEvent(new window.Event("pointerdown"));
+  }
+  // Window capture runs before the newly pressed pane becomes active.
+  right.pane.dispatchEvent(new window.Event("pointerdown"));
+  left.settle();
+  right.settle();
+  assert.equal(right.pane.scrollTop, 0);
+  assert.equal(left.drawn(45), 14);
+  left.pane.scrollTop = 0;
+  jump();
+  const sidebar = document.body.appendChild(document.createElement("aside"));
+  sidebar.dispatchEvent(new window.Event("keydown"));
+  left.settle();
+  right.settle();
+  assert.equal(left.pane.scrollTop, 0);
+  assert.equal(right.drawn(45), 14);
+});

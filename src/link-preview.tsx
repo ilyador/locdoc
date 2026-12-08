@@ -1,6 +1,13 @@
 import { useLayoutEffect, useRef } from "react";
-import { ArrowUpRight, FileText, GlobeSimple } from "@phosphor-icons/react";
+import {
+  ArrowUpRight,
+  FileText,
+  GlobeSimple,
+  Tabs,
+} from "@phosphor-icons/react";
 import type { LinkTarget } from "./editor-types";
+import { useDesktopTabs } from "./desktop-tabs";
+import { MAX_TABS, type Workspace } from "./workspace";
 import { useRemote } from "./use-remote";
 
 type Preview = {
@@ -18,12 +25,14 @@ export function LinkPreview({
   token,
   onClose,
   onDocument,
+  tabActions,
 }: {
   target: LinkTarget;
   source: string;
   token?: string;
   onClose: () => void;
   onDocument: (id: string) => void;
+  tabActions?: Pick<Workspace, "tabs" | "openTab">;
 }) {
   const card = useRef<HTMLDivElement>(null);
   const query = new URLSearchParams({
@@ -60,6 +69,17 @@ export function LinkPreview({
     };
   }, [onClose]);
   const data = result.data;
+  const desktop = useDesktopTabs();
+  const linked =
+    desktop && data?.kind === "document" && data.owner && data.id !== source
+      ? data.id
+      : undefined;
+  const full = !!(
+    linked &&
+    tabActions &&
+    tabActions.tabs.length >= MAX_TABS &&
+    !tabActions.tabs.includes(linked)
+  );
   const width = Math.min(340, window.innerWidth - 32);
   const left = Math.max(
     16,
@@ -118,6 +138,19 @@ export function LinkPreview({
           Preview unavailable. Open the link above.
         </p>
       ) : null}
+      {linked && tabActions && (
+        <button
+          className="button quiet link-preview-tab"
+          disabled={full}
+          onClick={() => {
+            tabActions.openTab(linked);
+            onClose();
+          }}
+        >
+          <Tabs size={17} />
+          {full ? "Close a tab to open alongside" : "Open in tab"}
+        </button>
+      )}
     </div>
   );
 }

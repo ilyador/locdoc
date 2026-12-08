@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SIDEBAR_MIN, SIDEBAR_MAX } from "./sidebar-resize";
 import { hasUnstoredDrafts } from "./drafts";
-import { useAppearance } from "./appearance";
+import { useWorkspaceTheme } from "./appearance";
 import { protectTouchViewport } from "./touch-viewport";
 import { api, revalidate, send, type Changes, type Kept } from "./api";
 import { normalizePresence } from "./presence";
@@ -57,10 +57,10 @@ function sameEntry(a: Entry, b: Entry) {
 // workspace and each folder link keep their own, since a link's paths start
 // at its folder. A link's key holds a hash of its token, as its drafts do,
 // never the token.
+export const workspaceStorageKey = (name: string, token = sharedToken) =>
+  token ? `locdoc.${name}.link.${linkHash(token)}` : `locdoc.${name}.owner`;
 export const openFoldersKey = (token?: string) =>
-  token
-    ? `locdoc.openFolders.link.${linkHash(token)}`
-    : "locdoc.openFolders.owner";
+  workspaceStorageKey("openFolders", token ?? "");
 const OPEN_FOLDERS = openFoldersKey(sharedToken);
 // cyrb53: 53 bits keep apart the links one browser opens.
 function linkHash(token: string) {
@@ -77,6 +77,57 @@ function linkHash(token: string) {
   b ^= Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
+export const MAX_TABS = 4;
+const TABS = workspaceStorageKey("tabs");
+type Selection = { id: string | null; tabs: string[] };
+const single = (id: string | null): Selection => ({ id, tabs: id ? [id] : [] });
+
+// The address selects the document. Restore its neighbors only when this
+// browser tab was already showing it. A pasted link to a different document
+// opens on its own. Folder links may only restore documents in their listing.
+function restoreTabs(id: string | null, entries?: Entry[]): Selection {
+  if (!id) return single(null);
+  try {
+    const saved: unknown = JSON.parse(
+      window.sessionStorage.getItem(TABS) || "null",
+    );
+    if (
+      Array.isArray(saved) &&
+      saved.length <= MAX_TABS &&
+      saved.includes(id)
+    ) {
+      const tabs: string[] = [];
+      for (const item of saved) {
+        if (
+          typeof item !== "string" ||
+          !/^[a-zA-Z0-9_-]+$/.test(item) ||
+          tabs.includes(item)
+        )
+          continue;
+        if (
+          entries &&
+          !entries.some((entry) => entry.kind === "file" && entry.id === item)
+        )
+          continue;
+        tabs.push(item);
+      }
+      if (tabs.includes(id)) return { id, tabs };
+    }
+  } catch {
+    // Invalid or unavailable session storage still opens the addressed file.
+  }
+  return single(id);
+}
+
+function withoutTab({ id, tabs }: Selection, remove: string): Selection {
+  const index = tabs.indexOf(remove);
+  const remaining = tabs.filter((tab) => tab !== remove);
+  return {
+    id: id === remove ? (remaining[index] ?? remaining[index - 1] ?? null) : id,
+    tabs: remaining,
+  };
+}
+
 // What is stored, or null while storage refuses to be read.
 function storedFolders(): Set<string> | null {
   let saved: string | null;
@@ -194,7 +245,7 @@ const treeChanges: Changes<{ entries: Entry[] }> = {
 // Workspace state survives document navigation. No document content, sharing
 // state, comments or asynchronous document mutations live at this level.
 export function useWorkspace() {
-  const appearance = useAppearance();
+  const appearance = useWorkspaceTheme();
   useEffect(() => protectTouchViewport(document), []);
   useEffect(() => {
     const protectDraft = (event: BeforeUnloadEvent) => {
@@ -208,11 +259,14 @@ export function useWorkspace() {
   }, []);
   const [config, setConfig] = useState<Config | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [id, setId] = useState<string | null>(
-    sharedToken
-      ? null
-      : directDocumentId || localStorage.getItem("locdoc.document"),
+  const [selection, setSelection] = useState<Selection>(() =>
+    single(
+      sharedToken
+        ? null
+        : directDocumentId || localStorage.getItem("locdoc.document"),
+    ),
   );
+  const { id, tabs } = selection;
   const [initialDocument, setInitialDocument] = useState<Document | null>(null);
   const [error, setError] = useState("");
   const [name, setName] = useState(
@@ -316,9 +370,8 @@ export function useWorkspace() {
     folders: 0,
     search: 0,
   }).current;
-  const current = useRef(id);
+  const current = useRef(selection);
   const folderView = useRef(false);
-  current.current = id;
   const navigation = useRef(0);
   const [chapter, setChapter] = useState<{
     id: string;
@@ -330,6 +383,59 @@ export function useWorkspace() {
   // the one before. One the workspace picked by itself, such as the first
   // document of the tree, takes the address it opened with.
   const pushAddress = useRef(false);
+  // Keep the ref in step with each decision, including two choices in one
+  // render. Only replacing or closing a document releases its bootstrap.
+  const select = useCallback(
+    (next: Selection, target?: ChapterTarget, push = true) => {
+      if (next.id !== current.current.id) pushAddress.current = push;
+      current.current = next;
+      setSelection(next);
+      setChapter(next.id && target ? { id: next.id, target } : null);
+      setInitialDocument((doc) =>
+        doc && next.tabs.includes(doc.id) ? doc : null,
+      );
+    },
+    [],
+  );
+
+  const activateTab = useCallback(
+    (id: string) => {
+      const { tabs } = current.current;
+      if (!tabs.includes(id)) return;
+      navigation.current++;
+      if (current.current.id !== id) select({ id, tabs });
+    },
+    [select],
+  );
+
+  const openTab = useCallback(
+    (id: string) => {
+      const { tabs } = current.current;
+      if (!id || (sharedToken && !folderView.current)) return;
+      if (tabs.includes(id)) return activateTab(id);
+      if (tabs.length >= MAX_TABS) return;
+      navigation.current++;
+      select({ id, tabs: [...tabs, id] });
+    },
+    [activateTab, select],
+  );
+
+  const closeTab = useCallback(
+    async (id: string, prepare: () => Promise<void>) => {
+      const before = current.current;
+      if (before.tabs.length < 2 || !before.tabs.includes(id)) return false;
+      const request = ++navigation.current;
+      await prepare();
+      // A tab reactivated, replaced or reopened while waiting may now have
+      // different drafts. Never close it on the strength of the old flush.
+      if (navigation.current !== request || current.current !== before)
+        return false;
+      select(withoutTab(before, id));
+      return true;
+    },
+    [select],
+  );
+
   const navigate = useCallback(
     async (
       from: string | null,
@@ -337,33 +443,43 @@ export function useWorkspace() {
       prepare: () => Promise<void>,
       target?: ChapterTarget,
     ) => {
-      if (current.current !== from) return false;
+      if (current.current.id !== from) return false;
       const request = ++navigation.current;
+      const { tabs } = current.current;
+      if (next && tabs.includes(next)) {
+        // Both editors stay mounted. Switching focus needs no draft flush.
+        select({ id: next, tabs }, target);
+        return true;
+      }
       preparing.current++;
       try {
         await prepare();
       } finally {
         preparing.current--;
       }
-      if (navigation.current !== request || current.current !== from)
+      if (navigation.current !== request || current.current.id !== from)
         return false;
-      current.current = next;
-      pushAddress.current = next !== from;
-      setChapter(next && target ? { id: next, target } : null);
-      // Clearing a shared link's bootstrap restarts the editor session.
-      // Keep it while jumping within that document.
-      if (next !== from) setInitialDocument(null);
-      setId(next);
+      if (next) {
+        select(
+          {
+            id: next,
+            tabs: from ? tabs.map((id) => (id === from ? next : id)) : [next],
+          },
+          target,
+        );
+      } else if (from) {
+        select(withoutTab(current.current, from));
+      }
       return true;
     },
-    [],
+    [select],
   );
   // Back or Forward moved the address to a document that did not open, as
   // when the open one could not store its drafts. The open document's
   // address comes back as a new entry, so Back tries again. A navigation
   // still preparing sets the address itself when it lands.
   const keepAddress = useCallback(() => {
-    const id = current.current;
+    const id = current.current.id;
     if (preparing.current || !id || addressedDocument() === id) return;
     if (sharedToken && !folderView.current) return;
     history.pushState(null, "", documentAddress(id));
@@ -397,14 +513,16 @@ export function useWorkspace() {
       setEntries((shown) => keepUnchanged(shown, entries));
       setExpanded((open) => closeGone(open, asked, entries));
       setError("");
-      if (!current.current)
-        setId(entries.find((e) => e.kind === "file")?.id || null);
+      if (!current.current.id) {
+        const first = entries.find((e) => e.kind === "file")?.id;
+        if (first) select(single(first), undefined, false);
+      }
     } catch (error) {
       if (request < treeApplied.current || changed !== treeChanged.current)
         return;
       setError((error as Error).message);
     }
-  }, []);
+  }, [select]);
   const patchEntries = useCallback((update: (entries: Entry[]) => Entry[]) => {
     treeChanged.current++;
     setEntries(update);
@@ -415,7 +533,8 @@ export function useWorkspace() {
     entries,
     patchEntries,
     loadTree,
-    currentId: () => current.current,
+    currentId: () => current.current.id,
+    navigationVersion: () => navigation.current,
     navigate,
     setExpanded,
     view: sidebarView,
@@ -461,11 +580,20 @@ export function useWorkspace() {
               name: localStorage.getItem("locdoc.guestName"),
             }),
           );
-        setId(data.document?.id || null);
+        const id = data.document?.id || null;
+        select(
+          data.folder ? restoreTabs(id, data.entries) : single(id),
+          undefined,
+          false,
+        );
       } else {
         const config = await api<Config>("/api/config");
         setConfig(config);
         if (config.owner) {
+          // A signed-out visitor sees one login prompt. Leave the saved tabs
+          // untouched until the owner returns, and respect any newer choice.
+          if (!navigation.current)
+            select(restoreTabs(current.current.id), undefined, false);
           await loadTree();
           setName(config.ownerName || "Owner");
         }
@@ -478,7 +606,27 @@ export function useWorkspace() {
     fonts.id = "installed-fonts";
     document.head.appendChild(fonts);
     return () => fonts.remove();
-  }, [loadTree]);
+  }, [loadTree, select]);
+  useEffect(() => {
+    if (sharedToken ? !config?.folder : !config?.owner) return;
+    try {
+      if (tabs.length > 1)
+        window.sessionStorage.setItem(TABS, JSON.stringify(tabs));
+      else window.sessionStorage.removeItem(TABS);
+    } catch {
+      // The open tabs still work when this browser cannot remember them.
+    }
+  }, [tabs, config?.owner, config?.folder]);
+  // Only the active pane owns the remembered document.
+  useEffect(() => {
+    if (!sharedToken && config?.owner && id) {
+      try {
+        localStorage.setItem("locdoc.document", id);
+      } catch {
+        // Navigation still works without browser storage.
+      }
+    }
+  }, [id, config?.owner]);
   useEffect(() => {
     const push = pushAddress.current;
     pushAddress.current = false;
@@ -530,6 +678,10 @@ export function useWorkspace() {
     config,
     entries,
     id,
+    tabs,
+    openTab,
+    activateTab,
+    closeTab,
     navigate,
     keepAddress,
     chapter,

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ArrowBendUpLeft,
   DotsThree,
@@ -9,7 +9,7 @@ import { IconButton, timeAgo } from "./ui";
 import type { Comment } from "./model";
 
 function CommentInput({
-  id,
+  inputRef,
   label,
   placeholder,
   value,
@@ -20,7 +20,7 @@ function CommentInput({
   busy = false,
   autoFocus = false,
 }: {
-  id?: string;
+  inputRef?: Ref<HTMLTextAreaElement>;
   label: string;
   placeholder: string;
   value: string;
@@ -53,7 +53,7 @@ function CommentInput({
       }}
     >
       <textarea
-        id={id}
+        ref={inputRef}
         dir="auto"
         aria-label={label}
         placeholder={placeholder}
@@ -88,12 +88,14 @@ function CommentInput({
 }
 
 export function CommentComposer({
+  inputRef,
   onSubmit,
   onCancel,
   draft,
   onDraftChange,
   busy = false,
 }: {
+  inputRef?: Ref<HTMLTextAreaElement>;
   onSubmit: (body: string) => Promise<boolean>;
   onCancel?: () => void;
   draft?: string;
@@ -105,7 +107,7 @@ export function CommentComposer({
   const setBody = onDraftChange || setLocalBody;
   return (
     <CommentInput
-      id="new-comment"
+      inputRef={inputRef}
       label="New comment"
       placeholder="Write a comment…"
       value={body}

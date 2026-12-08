@@ -99,14 +99,14 @@ export function ContextMenu({
             button.querySelector(".context-menu-label")?.textContent === label,
         )
       : undefined;
-    if (back) back.focus({ preventScroll: true });
     // Lists start on their first enabled entry; a nested one skips Back.
-    else if (focusFirst || stack.length)
+    const first =
+      (focusFirst || stack.length) &&
       buttons()
         .slice(stack.length ? 1 : 0)
-        .find((item) => !item.hasAttribute("aria-disabled"))
-        ?.focus({ preventScroll: true });
-    else menu.current?.focus({ preventScroll: true });
+        .find((item) => !item.hasAttribute("aria-disabled"));
+    // Even a menu with only a disabled action must receive Escape.
+    (back || first || menu.current)?.focus({ preventScroll: true });
   }, [stack.length, focusFirst]);
   useEffect(() => {
     const outside = (event: Event) => {
